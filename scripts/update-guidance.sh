@@ -4,7 +4,8 @@ export LC_ALL=C
 
 # Refresh this repository's guidance files from the latest tagged version of the
 # template it was created from. It copies Markdown guidance only: the files matched
-# by ALLOW_RE below, and nothing else. It never runs anything it downloads.
+# by ALLOW_RE below, and nothing else. It never runs anything it downloads. Scripts are
+# never copied: it says which of the template's are missing here or differ, and leaves them.
 #
 # Usage:
 #   scripts/update-guidance.sh [--check] [--owner-approved --tag vX.Y.Z]
@@ -219,11 +220,38 @@ while IFS= read -r f; do
   local_edit "$f" >> "$tmp/reasons.txt" || true
 done < "$tmp/changed.txt"
 
+# Scripts are not guidance and are never copied. The new guidance may still name a script, or
+# an option of one, that this repository does not have: say which of the template's scripts are
+# missing here or differ, so that an agent learns it now and not in the middle of a stage.
+scripts_report() {
+  local f
+  if git -C "$src" rev-parse --git-dir >/dev/null 2>&1; then
+    git -C "$src" ls-files -- scripts
+  else
+    (cd "$src" && [ -d scripts ] && find scripts -type f | sed 's|^\./||')
+  fi | sort > "$tmp/scripts.txt"
+  : > "$tmp/scripts-missing.txt"
+  : > "$tmp/scripts-differ.txt"
+  while IFS= read -r f; do
+    [ -f "$src/$f" ] && [ ! -L "$src/$f" ] || continue
+    if [ ! -e "$f" ]; then echo "$f" >> "$tmp/scripts-missing.txt"
+    elif ! cmp -s "$src/$f" "$f"; then echo "$f" >> "$tmp/scripts-differ.txt"; fi
+  done < "$tmp/scripts.txt"
+  [ -s "$tmp/scripts-missing.txt" ] || [ -s "$tmp/scripts-differ.txt" ] || return 0
+  echo
+  echo "Scripts are not part of an update: these stay as they are here. Compared with $label:"
+  sed 's/^/  missing here  /' "$tmp/scripts-missing.txt"
+  sed 's/^/  differs       /' "$tmp/scripts-differ.txt"
+  echo "The guidance of $label may name a script, or an option of one, that is not here. Before a"
+  echo "stage relies on one of these, read what that stage says for a repository with an earlier script."
+}
+
 echo "Template guidance $label is available (this repository has $local_version)."
 echo "Files that would change:"
 sed 's/^/  update  /' "$tmp/changed.txt"
 sed 's/^/  remove  /' "$tmp/removed.txt"
 sed 's/^/  keep    /; s/$/  (local file, not part of the template)/' "$tmp/kept.txt"
+scripts_report
 
 if [ -s "$tmp/reasons.txt" ] && [ "$approved" -eq 0 ]; then
   echo

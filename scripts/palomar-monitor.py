@@ -678,20 +678,24 @@ def cmd_registered(root: pathlib.Path, args: argparse.Namespace) -> int:
     print("Follow-up checklist:")
     print(f"  1. Enable the repo in Zenodo (https://zenodo.org/account/settings/github/) and release:")
     print(f"     ./scripts/release.sh {shlex.quote(repo)} {tag} {commit}")
-    print("  2. Zenodo record (owner): edit the metadata (no new version) and add the Palomar entry as a")
-    print("     related identifier (Is documented by, URL):")
-    print(f"     {entry_url}")
-    print("  3. In one untagged follow-up commit on main: the all-versions DOI in CITATION.cff, the Palomar")
-    print("     entry in .zenodo.json, and these links in README.md:")
-    print(f"     - Palomar Registry: [{pid} v{ver}]({entry_url})")
-    print("     - Zenodo archive:   https://doi.org/<ALL-VERSIONS-DOI>")
-    print("  4. ORCID (owner): add the Zenodo all-versions DOI as a Software work (field values: Stage 6).")
-    print("  5. Optional note to the paper's authors (a draft; the owner confirms the address and sends):")
+    print("  2. After the release, look up which of the next three are left. After a first release all")
+    print("     three usually are; after a later one usually none is:")
+    print(f"     python3 scripts/after-release.py --palomar-id {pid}")
+    print("     - Zenodo record (owner): edit the metadata (no new version) and add the Palomar entry as a")
+    print("       related identifier (Is documented by, URL):")
+    print(f"       {entry_url}")
+    print("     - One untagged follow-up commit on main: the all-versions DOI in CITATION.cff and the Palomar")
+    print("       entry in .zenodo.json (`after-release.py --write` adds both), and these links in README.md,")
+    print("       which name no version and so stay right for later releases:")
+    print(f"       - Palomar Registry: [{pid}]({entry_url})")
+    print("       - Zenodo archive:   https://doi.org/<ALL-VERSIONS-DOI>")
+    print("     - ORCID (owner): add the Zenodo all-versions DOI as a Software work (field values: Stage 6).")
+    print("  3. Optional note to the paper's authors (a draft; the owner confirms the address and sends):")
     print(
         f"     python3 scripts/draft-author-email.py --preview --palomar-id {pid} "
         "--doi <ALL-VERSIONS-DOI>"
     )
-    print("  6. Close the run and offer a debrief (docs/PROTOCOL.md, When the Run Ends).")
+    print("  4. Close the run and offer a debrief (docs/PROTOCOL.md, When the Run Ends).")
     return 0
 
 

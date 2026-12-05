@@ -8,6 +8,8 @@ set -euo pipefail
 # 4. Tags the EXACT Palomar-registered commit A (`--target <commit>`), so the
 #    Zenodo tarball matches Palomar's registered tree byte-for-byte.
 # 5. Polls Zenodo's public API by exact title from commit A's .zenodo.json.
+# 6. Says what is left, by looking (scripts/after-release.py): the Palomar entry in the record,
+#    the links in this repository's files, the work in the owner's ORCID record.
 #
 # Usage:
 #   scripts/release.sh <OWNER/REPO> <vX.Y.Z> <40-hex-registered-commit> [--confirm <vX.Y.Z>]
@@ -161,15 +163,25 @@ PY
     echo "Zenodo record minted."
     echo "  DOI of this version: ${doi%% *}"
     echo "  All-versions DOI:    ${doi##* }"
-    echo "What is left (docs/PROTOCOL.md, Stage 6, from step 3):"
-    echo "  1. Zenodo record (owner): edit the metadata, no new version, and add the Palomar entry"
-    echo "     as a related identifier (Is documented by, URL)."
-    echo "  2. Commit B, untagged, on main: the Palomar + Zenodo links in README.md, the Palomar entry"
-    echo "     in .zenodo.json, and this top-level line in CITATION.cff:"
-    # The all-versions DOI is the second of the two just printed.
-    echo "       doi: ${doi##* }"
-    echo "  3. ORCID (owner): add the all-versions DOI as a Software work. Stage 6 lists the field values."
-    echo "  4. Offer the optional note to the paper's authors, then close the run."
+    echo
+    # What is left is looked up, not listed: after a later release the files already carry the
+    # links, and usually nothing is. The check reads public pages only and changes nothing. If it
+    # cannot run, the full list is printed, as before 0.19.0.
+    left=0
+    python3 "$root/scripts/after-release.py" --tag "$tag" --record-file "$resp_file" || left=$?
+    if [ "$left" -ne 0 ] && [ "$left" -ne 3 ]; then
+      echo "What is left could not be looked up. In full (docs/PROTOCOL.md, Stage 6, from step 3):"
+      echo "  1. Zenodo record (owner): edit the metadata, no new version, and add the Palomar entry"
+      echo "     as a related identifier (Is documented by, URL), unless the record already has it."
+      echo "  2. Commit B, untagged, on main, unless the files already have them: the Palomar entry and"
+      echo "     the all-versions DOI as links in README.md, the Palomar entry in .zenodo.json, and"
+      echo "     this top-level line in CITATION.cff:"
+      # The all-versions DOI is the second of the two just printed.
+      echo "       doi: ${doi##* }"
+      echo "  3. ORCID (owner): add the all-versions DOI as a Software work, unless the record has it."
+      echo "     Stage 6 lists the field values."
+    fi
+    echo "Then: offer the optional note to the paper's authors, and close the run (Stage 6, steps 4 and 5)."
     exit 0
   fi
   echo "  waiting... (${attempt}/18)"

@@ -56,6 +56,11 @@ jobs:
         if: hashFiles('PalomarTemplate.lean') != ''
         run: python3 test/palomar_save_link_test.py
 
+      # Offline: stand-ins for Zenodo's and ORCID's answers, and for gh, curl and sleep.
+      - name: Test the check of what is left after a release (template repo only)
+        if: hashFiles('PalomarTemplate.lean') != ''
+        run: python3 test/after_release_test.py
+
       - name: Check canonical template sentinel surface (template repo only)
         if: hashFiles('PalomarTemplate.lean') != ''
         run: |

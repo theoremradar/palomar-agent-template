@@ -95,6 +95,31 @@ expect "a version with a leading v is updated" "$(version "$work/r2v")" 0.2.0
 shows "its changelog output has the new entry" "change for 0.2.0"
 case "$out" in *"- first"*) bad "its changelog output stops at the old version" ;; *) ok "its changelog output stops at the old version" ;; esac
 
+# 2c. Scripts are never copied, and the update says which of the template's are missing or differ.
+tree "$work/t2s" 0.2.0; printf 'new role\n' > "$work/t2s/.claude/agents/new-role.md"
+printf 'echo new\n' > "$work/t2s/scripts/new-tool.py"
+repo "$work/r2s"
+run "$work/r2s" --source-dir "$work/t2s"
+expect "an update that names scripts exits 0" "$code" 0
+shows "a script the template has and this repository lacks is named" "missing here  scripts/new-tool.py"
+shows "a script that differs from the template's is named" "differs       scripts/tool.sh"
+expect "a missing script is not copied" "$([ -e "$work/r2s/scripts/new-tool.py" ] && echo copied || echo absent)" absent
+expect "a differing script is left as it was" "$(cat "$work/r2s/scripts/tool.sh")" "echo 0.1.0"
+#     The same list is shown when the update stops for the owner, and with --check.
+repo "$work/r2t"
+tree "$work/t2t" 0.2.0 "may register"; printf 'echo new\n' > "$work/t2t/scripts/new-tool.py"
+run "$work/r2t" --source-dir "$work/t2t"
+expect "a protected change with new scripts exits 3" "$code" 3
+shows "the stop for the owner names the missing script" "missing here  scripts/new-tool.py"
+repo "$work/r2u"
+run "$work/r2u" --check --source-dir "$work/t2s"
+shows "--check names the missing script" "missing here  scripts/new-tool.py"
+#     Scripts that are the same as the template's are not mentioned.
+tree "$work/t2e" 0.2.0; printf 'echo 0.1.0\n' > "$work/t2e/scripts/tool.sh"
+repo "$work/r2e"
+run "$work/r2e" --source-dir "$work/t2e"
+case "$out" in *"Scripts are not part"*) bad "equal scripts are not mentioned (they were)" ;; *) ok "equal scripts are not mentioned" ;; esac
+
 # 3. --check writes nothing.
 repo "$work/r3"
 run "$work/r3" --check --source-dir "$work/t2"

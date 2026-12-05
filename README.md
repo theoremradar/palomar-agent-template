@@ -61,7 +61,7 @@ Most people point an agent at this repository and let it follow `AGENTS.md` and 
     ```bash
     ./scripts/release.sh <owner>/<repo> v1.0.0 <40-char-commit-A>
     ```
-    Then add the Palomar entry to the Zenodo record's metadata (no new version), add the all-versions DOI to ORCID, and, in one untagged commit on `main`, add the Palomar + Zenodo links to `README.md`, the all-versions DOI to `CITATION.cff` as a top-level `doi:` line, and the Palomar entry to `.zenodo.json`. Telling the paper's author is optional: `scripts/draft-author-email.py` writes a draft for you to send yourself. The agent then closes the run: it says what now exists and offers a debrief.
+    The script ends by saying what is left, which `python3 scripts/after-release.py --palomar-id <the ID>` looks up again at any time. After a first release that is: the Palomar entry in the Zenodo record's metadata (no new version); the all-versions DOI in ORCID; and one untagged commit on `main` with the Palomar + Zenodo links in `README.md`, the all-versions DOI in `CITATION.cff` as a top-level `doi:` line, and the Palomar entry in `.zenodo.json` (`--write` adds the last two). After a later release usually nothing is left, as long as the README names no version. Telling the paper's author is optional: `scripts/draft-author-email.py` writes a draft for you to send yourself. The agent then closes the run: it says what now exists and offers a debrief.
 
 ## After a run: ask for a debrief
 
@@ -69,7 +69,7 @@ One debrief from an agent that has done the work finds problems that no review o
 
 ## Keeping the guidance current
 
-The rules in `AGENTS.md` and `docs/PROTOCOL.md` improve after a repository is created. `./scripts/update-guidance.sh` refreshes them from the template's latest version tag. It changes guidance files only, never scripts or workflows, so a repository's scripts stay as they were when it was created; commits them on their own, and stops for your approval when an update changes the invariants, how updates are run, the submission and release rules, or the statement auditor's instructions, or when it would overwrite guidance you edited or bring back guidance you deleted. `.template-version` records which version a repository has, and `CHANGELOG.md` says what changed.
+The rules in `AGENTS.md` and `docs/PROTOCOL.md` improve after a repository is created. `./scripts/update-guidance.sh` refreshes them from the template's latest version tag. It changes guidance files only, never scripts or workflows, so a repository's scripts stay as they were when it was created, and it says which of the template's scripts are missing there or differ; commits them on their own, and stops for your approval when an update changes the invariants, how updates are run, the submission and release rules, or the statement auditor's instructions, or when it would overwrite guidance you edited or bring back guidance you deleted. `.template-version` records which version a repository has, and `CHANGELOG.md` says what changed.
 
 ## Documentation
 

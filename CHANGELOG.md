@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.20.1 — 2026-12-14
+
+From one project made from the template. It passed `./scripts/check-statements.sh` and then failed Comparator with "Const does not match between challenge and target" on a `_proof_8` helper of a restated definition. A proof field of that definition took a hypothesis apart with `let ⟨a, ha⟩ := h` inside `by`. Lean compiles that into a matcher private to the module, so the helper has the same type and another proof term in `Challenge.lean` and in `<Name>/Defs.lean`. The check printed theorems by type only, so it could not see the difference.
+
+Fixed:
+- **`check-statements.sh` compares the proofs inside restated definitions.** A theorem reached from a compared statement, other than one named in `theorem_names`, is now printed with its proof term, as a definition is with its body. These are the `_proof_N` helpers Lean makes for a proof field. Comparator compares the whole constant, and so does the diff now.
+- **It fails, before the diff, where a compared constant refers to a name private to the Challenge module.** Lean names such a helper after the module it is in, so the Solution's copy is never the same constant. The check names the constant and the private name and says what to write instead: `obtain`, `rcases`, `cases` or `Exists.elim` for a `match_N`, and `@[expose]` for anything else. A restated definition without `@[expose]` used to end here in a Lean parse error.
+- **When the diff fails, the constants that differ are listed by name** under it.
+- **A rule for the case** (`.claude/rules/lean.md`): no pattern-matching syntax in a proof inside a restated definition.
+
+Unchanged:
+- What Comparator accepts. The check is a faster and plainer warning of a failure Comparator already gave; it is still not a replacement for it.
+- The comparison of the theorems named in `theorem_names` and of the definitions named in `definition_names`: by type only, as before.
+- CI. `test/check_statements_test.sh` runs Lean on a small project without Mathlib, so it is not among the script tests `ci.yml` runs.
+- A repository made from an earlier version. `./scripts/update-guidance.sh` brings the rule and not the script, and lists `scripts/check-statements.sh` as differing: copy it from the template by hand to have the check. The rule says what an earlier copy does.
+
+This changes no protected section, so `./scripts/update-guidance.sh` applies it without stopping for the owner.
+
 ## 0.20.0 — 2026-12-13
 
 From one formalization of fifteen theorems. Its statements passed three rounds of audit. Afterwards a reader found that the README said "non-vacuity is proved" where the sanity theorem instantiates the hypotheses at two lattices and a cited theorem stays a hypothesis, and gave a bound in the paper's words where the Lean statement uses a narrower condition. No audit round had been asked to read those sentences against the declarations, and the README did not exist when the audit ran. The statements themselves were right. This release makes the descriptions something that is checked, says each of them once, and gives the auditor what the source does not show.

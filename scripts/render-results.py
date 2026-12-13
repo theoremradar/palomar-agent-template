@@ -58,6 +58,8 @@ PLAIN = {
 # letter, or a product. The others are written as words or signs that mean the same wherever they
 # stand (`in`, `>=`, `sqrt`), so a text that has both forms says nothing twice.
 NAMES = set("ℝℕℤℚℂℓαβγδεθλμπρστφχψωΓΔΛΣΦΩ·×⋆∘")
+# The words a status starts with (docs/PROTOCOL.md, Stage 2, step 3), as check-alignment.py reads them.
+STATUS_WORDS = ("not formalized", "conditional", "adapted", "partial", "proved")
 SUPERSCRIPT = dict(zip("⁰¹²³⁴⁵⁶⁷⁸⁹ⁿ⁺⁻", "0123456789n+-"))
 SUBSCRIPT = dict(zip("₀₁₂₃₄₅₆₇₈₉₊₋ᵢⱼₖₘₙ", "0123456789+-ijkmn"))
 
@@ -88,6 +90,16 @@ def lean_names(value) -> list[str]:
     parts = value if isinstance(value, list) else re.split(r"[\s,;]+", value if isinstance(value, str) else "")
     names = [part.strip() for part in parts if isinstance(part, str) and part.strip()]
     return [name for name in names if name.lower() not in ("none", "n/a")]
+
+
+def status_word(status: str) -> str:
+    """The word of the convention that `status` starts with ("proved, first part" is `proved`),
+    or its first word where it starts with none."""
+    low = status.lower()
+    for word in STATUS_WORDS:
+        if low == word or (low.startswith(word) and not low[len(word)].isalnum()):
+            return word
+    return (low.split() or [""])[0]
 
 
 def cell(value: str) -> str:
@@ -131,8 +143,9 @@ def plain(value: str, unknown: set[str]) -> str:
         if char in PLAIN:
             new = PLAIN[char]
             spelled = len(new) > 1 and new.isalpha() and new.isascii()
-            # "αΛ" is two letters: keep them apart once each is a word.
-            if spelled and out and out[-1][-1:].isalnum():
+            # "αΛ" is two letters: keep them apart once each is a word. So with any word written
+            # after a letter or a digit: "2√n" is "2 sqrt n", not "2sqrt n".
+            if (spelled or new[:1].isalpha()) and out and out[-1][-1:].isalnum():
                 out.append(" ")
             out.append(new)
             word = spelled
@@ -177,7 +190,7 @@ def notes(rows: list[dict], compared: list[str], divergences: str) -> tuple[str,
     # a row's note is about all of them, so it is never given to one of them alone, and a theorem
     # named in two rows is in two lines, each with its row's status.
     named = [[name for name in lean_names(row.get("lean")) if name in compared] for row in rows]
-    word = [(text(row.get("status")).lower().replace(":", " ").split() or [""])[0] for row in rows]
+    word = [status_word(text(row.get("status"))) for row in rows]
     statuses: dict[str, set[str]] = {}
     for index, names in enumerate(named):
         for name in names:

@@ -214,6 +214,28 @@ run
 expect "a Challenge that does not build exits 1" "$status" "1"
 shows "the failure says what happened" "does not build"
 
+# 4. A Challenge may name its namespaces as Lean names its own. The printer's code means Lean's.
+comparator '"Meta.main", "Elab.remarks"'
+cat > "$p/Challenge.lean" <<'EOF'
+module
+
+public section
+
+namespace Meta
+def transform (n : Nat) : Nat := n - 1
+def typeOf (n : Nat) : Nat := n / 2
+theorem main (n : Nat) : transform n ≤ n := Nat.sub_le n 1
+end Meta
+
+namespace Elab
+theorem remarks (n : Nat) : Meta.typeOf n ≤ n := Nat.div_le_self n 2
+end Elab
+EOF
+run
+expect "a Challenge with namespaces Meta and Elab of its own is printed" "$status" "0"
+shows "and its theorems are read" "== theorem Meta.main  (compared theorem)"
+shows "with the operations inside its definitions" "! natural subtraction stops at 0: n - (1 : Nat)"
+
 echo
 if [ "$failures" -eq 0 ]; then
   echo "all passed"

@@ -68,7 +68,8 @@ def names(xs):
 
 print("import Lean")
 print(f"import {mod}")
-print("open Lean Elab Command Meta")
+# By their full names: a Challenge may have a namespace `Meta` or `Elab` of its own.
+print("open Lean Lean.Elab Lean.Elab.Command Lean.Meta")
 # Everything here lives in a namespace of its own, so that a name in the Challenge cannot clash with
 # a helper. The compared names' namespaces are opened inside the command, and only those that exist.
 print(f"namespace {helper_ns}")
@@ -251,7 +252,7 @@ def remarkOf (e : Expr) : MetaM (Option String) := do
 /-- The listed operations inside `e`, each once, with the subterm that uses it. -/
 def remarks (e : Expr) : MetaM (Array String) := do
   let out ← IO.mkRef (#[] : Array String)
-  discard <| Meta.transform e (pre := fun sub => do
+  discard <| Lean.Meta.transform e (pre := fun sub => do
     if sub.isApp then
       if let some r ← remarkOf sub then
         let line := s!"{r}: {(← ppExpr sub).pretty 100000}"
@@ -277,7 +278,7 @@ def remarks (e : Expr) : MetaM (Array String) := do
       | some r => r.range.pos.line
       | none => 1000000000
     found := found.push (line, n)
-  let ordered := found.qsort fun a b => a.1 < b.1 || (a.1 == b.1 && Name.lt a.2 b.2)
+  let ordered := found.qsort fun a b => a.1 < b.1 || (a.1 == b.1 && Lean.Name.lt a.2 b.2)
   let mut printed : Array Name := #[]
   let mut marked := 0
   for (_, n) in ordered do

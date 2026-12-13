@@ -106,6 +106,8 @@ lacks "a theorem whose rows agree is not reported" "warning: P.main"
   row "arXiv:2601.12345v2, Lemma 6" "P.main" "Challenge" "partial: finite sums only" "Partial sums are bounded, for ℓ ≠ l and n ∈ ℕ with N fixed."
   row "arXiv:2601.12345v2, Lemma 7" "P.second" "Challenge" "conditional" "Conditional (on hC): 2×x = 6 and x²3 = 12, with s⁻¹/² and x²/y."
   row "arXiv:2601.12345v2, Lemma 8" "P.fourth" "Challenge" "partial: n ≤ 10 only" "Partial: forward direction only, with a⋆b ≠ a·b and ℓ ≠ ell."
+  row "arXiv:2601.12345v2, Lemma 10, first part" "P.fifth" "Challenge" "proved, first part" "At most 2√n and x√2, with 3⌊y⌋."
+  row "arXiv:2601.12345v2, Lemma 10, second part" "P.fifth" "Challenge" "proved" "The second part."
   row "arXiv:2601.12345v2, Lemma 9" "P.δ" "Challenge" "proved" "A bound."
 } > "$work/only.yaml"
 printf '{"theorem_names": ["P.main", "P.second", "P.third", "P.fourth", "P.fifth", "P.δ"]}\n' > "$work/greek.json"
@@ -124,6 +126,8 @@ shows "a declaration's name is kept exactly" "- P.δ: A bound."
 shows "and its character is reported" "kept as they are: δ"
 shows "a raised number is closed before a digit that follows it" "x^(2)3 = 12,"
 shows "a slash between two raised runs stays in the exponent, and one after a single run does not" "with s^(-1/2) and x^2/y."
+shows "a word written out after a digit or a letter stands apart from it" "- P.fifth: Proved, first part. At most 2 sqrt n and x sqrt 2, with 3 floor(y)."
+lacks "a status qualified after a comma is still its word, and is not a second status" "warning: P.fifth"
 
 # 5. A row with no status is a fault for check-alignment.py to report, not a crash here.
 {

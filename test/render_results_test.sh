@@ -85,15 +85,16 @@ expect "two begin markers are an error" "$code" 1
 run --notes
 expect "the notes are printed: exit 0" "$code" 0
 shows "the count is of comparator.json" "Compared theorems (5):"
-shows "one line for a theorem, from the row that names only it" "- P.main: chi(R^4) <= 43 | the upper bound."
-lacks "the shared row does not give it a second line" "- P.main, P.second"
+shows "one line for each row that names a compared theorem" "- P.main: chi(RR^4) <= 43 | the upper bound."
+shows "a row that names two keeps both: its note is about both" "- P.main, P.second: Both bounds, for n >= 2."
 shows "a status other than proved is said first" "- P.second: Conditional. The hypothesis hB assumes a cited theorem, gamma_8 <= 2."
-shows "a note that already starts with the status is not given it twice" "- P.third: Partial, the upper bound only"
+shows "a note that opens with the status word in a sentence still gets the status" "- P.third: Partial: the upper bound. Partial, the upper bound only"
 shows "what is not formalized is listed" "Not included: arXiv:2601.12345v2, Remark 4 (sharpness) (Left out at Gate 1)."
-shows "the divergences are one line in plain characters" "Divergences: The domain is Fin n -> R, not a Hilbert space."
+shows "the divergences are one line in plain characters" "Divergences: The domain is Fin n -> RR, not a Hilbert space."
 shows "a compared theorem with no row is reported" "warning: P.fourth is in comparator.json and no row names it"
 shows "a symbol it does not know is named" "kept as they are: ∮"
-shows "of two rows that name a theorem alone, the one that is not proved speaks" "- P.fifth: Conditional. The hypothesis hC assumes a cited theorem."
+shows "a theorem named in rows of different statuses has a line from each: the conditional one" "- P.fifth: Conditional. The hypothesis hC assumes a cited theorem."
+shows "and the proved one, without the name the comparator does not have" "- P.fifth: For x^(n+1) <= y^2"
 shows "and the theorem is reported for a check by hand" "warning: P.fifth (conditional, proved) is named in rows of different statuses"
 lacks "a theorem whose rows agree is not reported" "warning: P.main"
 
@@ -101,12 +102,18 @@ lacks "a theorem whose rows agree is not reported" "warning: P.main"
 {
   printf 'alignment:\n  namespace: "P"\n  statements:\n'
   row "arXiv:2601.12345v2, Lemma 5" "P.third" "Challenge" "proved" "For xⁿ⁺¹ ≤ y² and A ⊂ B ⊆ C, with a₁₂, b⁻¹, cⁿ and dᵢ₊₁."
+  row "arXiv:2601.12345v2, Lemma 6" "P.main" "Challenge" "partial: finite sums only" "Partial sums are bounded, for ℓ ≠ l and n ∈ ℕ with N fixed."
+  row "arXiv:2601.12345v2, Lemma 7" "P.second" "Challenge" "conditional" "Conditional (on hC): 2×x = 6 and x²3 = 12."
 } > "$work/only.yaml"
 run --notes --metadata only.yaml
 expect "the notes are printed: exit 0" "$code" 0
 shows "a raised sum is bracketed, a raised number is not" "x^(n+1) <= y^2"
 shows "strict and weak inclusion are written differently" "A subset B subseteq C"
 shows "a lowered number, a raised negative, a raised letter, a lowered sum" "a_12, b^(-1), c^n and d_(i+1)."
+shows "a status is not dropped because the note's first word is the same" "- P.main: Partial: finite sums only. Partial sums are bounded"
+shows "two letters that differ stay two, and so do the naturals and a letter N" "for ell != l and n in NN with N fixed."
+shows "a note that opens with the status as a label is not given it twice" "- P.second: Conditional (on hC): 2*x = 6"
+shows "a raised number is closed before a digit that follows it" "x^(2)3 = 12."
 
 # 5. A row with no status is a fault for check-alignment.py to report, not a crash here.
 {

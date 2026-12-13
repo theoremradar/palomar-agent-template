@@ -34,6 +34,13 @@ fi
 
 challenge_mod=$(python3 -c 'import json; print(json.load(open("comparator.json"))["challenge_module"])')
 
+# The printer's own definitions go in a namespace the Challenge does not mention.
+helper_ns=PalomarPrintStatements
+challenge_src="${challenge_mod//.//}.lean"
+while [ -f "$challenge_src" ] && grep -q "$helper_ns" "$challenge_src"; do
+  helper_ns="${helper_ns}X"
+done
+
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/print-statements.XXXXXX")
 trap 'rm -rf "$tmpdir"' EXIT
 
@@ -46,10 +53,10 @@ fi
 
 {
   # The module to read, the compared names, and the namespaces to print names from.
-  python3 - "$challenge_mod" <<'PY'
+  python3 - "$challenge_mod" "$helper_ns" <<'PY'
 import json, sys
 
-mod = sys.argv[1]
+mod, helper_ns = sys.argv[1], sys.argv[2]
 cfg = json.load(open("comparator.json"))
 theorems = cfg.get("theorem_names", [])
 holes = cfg.get("definition_names", [])
@@ -64,13 +71,16 @@ print(f"import {mod}")
 print("open Lean Elab Command Meta")
 # Everything here lives in a namespace of its own, so that a name in the Challenge cannot clash with
 # a helper. The compared names' namespaces are opened inside the command, and only those that exist.
-print("namespace PalomarPrintStatements")
-spaces = sorted({n.rsplit(".", 1)[0] for n in theorems + holes if "." in n})
-print(f"def comparedNamespaces : List Name := {names(spaces)}")
+print(f"namespace {helper_ns}")
 print(f"def challengeModule : Name := `{mod}")
 print(f"def comparedTheorems : List Name := {names(theorems)}")
 print(f"def definitionHoles : List Name := {names(holes)}")
 PY
+  # Lean splits a name into its parts: `Toy.«a.b»` is in `Toy`, which splitting the text at dots gets wrong.
+  cat <<'LEAN'
+def comparedNamespaces : List Name :=
+  ((comparedTheorems ++ definitionHoles).map (·.getPrefix)).eraseDups.filter (· != .anonymous)
+LEAN
   cat <<'LEAN'
 set_option pp.coercions.types true
 set_option pp.numericTypes true
@@ -95,13 +105,35 @@ def isPositiveLiteral (e : Expr) : Bool :=
   isNonzeroNumeral e ||
     (e.isAppOfArity ``HDiv.hDiv 6 && isNonzeroNumeral (e.getArg! 4) && isNonzeroNumeral (e.getArg! 5))
 
+/-- Whether a term is built from the libraries' own declared instances: no local variable, nothing
+the Challenge declares, and no instance written out on the spot (a constructor or a function). A
+numeral is read as its number only then: `letI : OfNat ℚ 2 := ⟨0⟩` makes `2` zero. -/
+def isLibraryTerm (e : Expr) : MetaM Bool := do
+  let e ← Core.betaReduce (← instantiateMVars e)
+  if e.hasFVar || e.hasLooseBVars || e.hasMVar || (e.find? (·.isLambda)).isSome then return false
+  let env ← getEnv
+  let some idx := env.getModuleIdx? challengeModule | return false
+  return e.getUsedConstants.all fun c =>
+    match env.find? c with
+    | some (.ctorInfo _) => false
+    -- A proof carries no value: Lean files the proof that `2` is at least two under the Challenge's name.
+    | some (.thmInfo _) => true
+    | _ => env.getModuleIdxFor? c != some idx
+
+/-- The type an operation is in, however the source wrote it: `(fun _ => ℕ) i` is `ℕ`. -/
+def typeOf (e : Expr) : MetaM Expr := do
+  return (← whnfR (← instantiateMVars e)).consumeMData
+
+/-- Types where division and the inverse are a field's (the inverse of 0 is 0), and a numeral other
+than 0 is not 0. -/
+def fieldLike : List Name := [`Real, `Rat, `Complex, `NNReal, `NNRat, `EReal]
+
 /-- Operations whose value on some input is a convention. Names are written as plain names, so
 that a project without Mathlib reads this file too. -/
 def conventions : List (Name × String) := [
   (`Real.sqrt, "Real.sqrt is 0 for a negative argument"),
   (`Real.log, "Real.log 0 = 0, and Real.log x = Real.log |x| for a negative x"),
   (`Real.rpow, "a real power of a negative base is not the real-valued power"),
-  (`Inv.inv, "the inverse of 0 is 0"),
   (`Metric.infDist, "Metric.infDist is 0 when the set is empty"),
   (`Metric.diam, "Metric.diam is 0 when the set is unbounded"),
   (`Nat.floor, "the natural floor is 0 for a negative argument"),
@@ -136,39 +168,55 @@ def conditionalLattice : List (Name × String) :=
   [(`InfSet.sInf, "sInf"), (`SupSet.sSup, "sSup"), (`iInf, "iInf"), (`iSup, "iSup")]
 
 /-- What to say about this application, if it is one of the listed operations. -/
-def remarkOf (e : Expr) : Option String :=
+def remarkOf (e : Expr) : MetaM (Option String) := do
   let args := e.getAppArgs
-  match e.getAppFn.constName? with
-  | none => none
-  | some n =>
-    if n == ``HDiv.hDiv && args.size == 6 then
-      let zero := if isNonzeroNumeral args[5]! then "" else ", and n / 0 = 0"
-      if args[0]!.isConstOf ``Nat then some s!"natural division rounds down{zero}"
-      else if args[0]!.isConstOf ``Int then some s!"integer division rounds{zero}"
-      else if isNonzeroNumeral args[5]! then
-        -- A numeral other than 0 is not 0 in these types. In another it can be: `(2 : Fin 2)` is 0.
-        -- The type can be written as `(fun _ => ℝ) i`, as for a coordinate of a function space.
-        if [`Real, `Rat, `Complex, `NNReal, `ENNReal, `EReal, `NNRat].any (args[0]!.headBeta.isConstOf ·) then none
-        else some "division by a numeral that can be 0 in this type gives 0"
-      else some "division by a term that can be 0 gives 0"
-    else if n == ``HSub.hSub && args.size == 6 && args[0]!.isConstOf ``Nat then
-      some "natural subtraction stops at 0"
-    else if let some (_, written) := conditionalLattice.find? (·.1 == n) then
-      if args.size ≥ 1 && (args[0]!.isConstOf `Real || args[0]!.isConstOf ``Nat || args[0]!.isConstOf ``Int) then
-        some s!"{written} in this type is 0 for the empty set, and for a set with no bound on that side"
-      else none
-    else if n == `ZMod && args.size == 1 && !isNonzeroNumeral args[0]! then
-      some "ZMod 0 is the integers"
-    else if (n == `Real.sqrt || n == `Real.log) && args.size == 1 && isPositiveLiteral args[0]! then
-      none
-    else (conventions.find? (·.1 == n)).map (·.2)
+  let some n := e.getAppFn.constName? | return none
+  if n == ``HDiv.hDiv && args.size == 6 then
+    -- The divisor's type decides what a zero divisor gives, and all three types have to be it.
+    let t ← typeOf args[1]!
+    if (← typeOf args[0]!) != t || (← typeOf args[2]!) != t then
+      return some "division between different types: read its instance for what it computes, and for a zero divisor"
+    -- A numeral other than 0, meaning its number.
+    let numeral ← if isNonzeroNumeral args[5]! then isLibraryTerm args[5]! else pure false
+    let zero := if numeral then "" else ", and n / 0 = 0"
+    if t.isConstOf ``Nat then return some s!"natural division rounds down{zero}"
+    if t.isConstOf ``Int then return some s!"integer division rounds{zero}"
+    if t.isConstOf `ENNReal then
+      return if numeral then none
+        else some "in the extended nonnegative reals a / 0 is infinity for a ≠ 0, and 0 / 0 and a / infinity are 0"
+    if fieldLike.any (t.isConstOf ·) then
+      return if numeral then none else some "division by a term that can be 0 gives 0"
+    -- Any other type: a numeral can be 0 there (`(2 : Fin 2)`), and what a zero divisor gives is the type's own.
+    if isNonzeroNumeral args[5]! then
+      return some "division by a numeral that can be 0 in this type: find what the type gives for a zero divisor"
+    return some "division by a term that can be 0: find what this type gives for a zero divisor"
+  if n == `Inv.inv && args.size == 3 then
+    let t ← typeOf args[0]!
+    if t.isConstOf `ENNReal then
+      return some "in the extended nonnegative reals the inverse of 0 is infinity, and the inverse of infinity is 0"
+    if fieldLike.any (t.isConstOf ·) then return some "the inverse of 0 is 0"
+    return some "an inverse: find what this type gives where there is none"
+  if n == ``HSub.hSub && args.size == 6 then
+    return if (← typeOf args[0]!).isConstOf ``Nat then some "natural subtraction stops at 0" else none
+  if let some (_, written) := conditionalLattice.find? (·.1 == n) then
+    if args.size ≥ 1 then
+      let t ← typeOf args[0]!
+      if t.isConstOf `Real || t.isConstOf ``Nat || t.isConstOf ``Int then
+        return some s!"{written} in this type is 0 for the empty set, and for a set with no bound on that side"
+    return none
+  if n == `ZMod && args.size == 1 then
+    let numeral ← if isNonzeroNumeral args[0]! then isLibraryTerm args[0]! else pure false
+    return if numeral then none else some "ZMod 0 is the integers"
+  if (n == `Real.sqrt || n == `Real.log) && args.size == 1 && isPositiveLiteral args[0]! then
+    if ← isLibraryTerm args[0]! then return none
+  return (conventions.find? (·.1 == n)).map (·.2)
 
 /-- The listed operations inside `e`, each once, with the subterm that uses it. -/
 def remarks (e : Expr) : MetaM (Array String) := do
   let out ← IO.mkRef (#[] : Array String)
   discard <| Meta.transform e (pre := fun sub => do
     if sub.isApp then
-      if let some r := remarkOf sub then
+      if let some r ← remarkOf sub then
         let line := s!"{r}: {(← ppExpr sub).pretty 100000}"
         unless (← out.get).contains line do out.modify (·.push line)
     return .continue)
@@ -223,10 +271,15 @@ def remarks (e : Expr) : MetaM (Array String) := do
   for n in comparedTheorems ++ definitionHoles do
     unless printed.contains n do
       IO.println s!"MISSING {n}: comparator.json names it and {challengeModule} does not declare it"
+  -- Only a compared theorem is checked against the Solution, so one that is left out is said.
+  for n in printed do
+    if let some (.thmInfo _) := env.find? n then
+      unless comparedTheorems.contains n do
+        IO.println s!"NOT COMPARED {n}: {challengeModule} states this theorem and comparator.json does not name it"
   IO.println s!"-- {printed.size} declarations, {marked} marked operations."
 
-end PalomarPrintStatements
 LEAN
+  echo "end $helper_ns"
 } > "$tmpdir/print.lean"
 
 cat <<EOF
@@ -239,6 +292,9 @@ A line that starts with "!" names an operation whose value on some input is a co
 the mathematics, with the term that uses it. For each one, find the hypothesis that rules the
 bad input out, or say what the statement means on that input. The list is an aid, not a check:
 it knows a fixed set of operations, and one that is not on it can still be a trap.
+
+At the end, "MISSING" names a theorem of comparator.json that the module does not declare, and
+"NOT COMPARED" a theorem the module states that comparator.json does not name.
 
 EOF
 

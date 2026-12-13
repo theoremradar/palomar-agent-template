@@ -46,7 +46,7 @@ EOF
 run() { out=$(cd "$p" && ./scripts/print-statements.sh 2>&1); status=$?; }
 
 # 1. Definitions and theorems, in the order of the file, with what the source does not show.
-comparator '"Toy.main_result", "Toy.second"'
+comparator '"Toy.main_result", "Toy.second", "Toy.«a.b»"'
 cat > "$p/Challenge.lean" <<'EOF'
 module
 
@@ -59,6 +59,23 @@ class InfSet (α : Type) where
 instance : InfSet Nat := ⟨fun _ => 0⟩
 
 instance : InfSet Bool := ⟨fun _ => false⟩
+
+-- A division between two types, whose zero divisor is not the numerator's type's business.
+structure Q where
+  n : Nat
+
+instance : HDiv Q (Fin 2) Q := ⟨fun a b => ⟨a.n / b.val⟩⟩
+
+-- Mathlib's name for the extended nonnegative reals, where 1 / 0 is infinity and not 0.
+structure ENNReal where
+  v : Nat
+
+instance : HDiv ENNReal ENNReal ENNReal := ⟨fun a _ => a⟩
+
+instance : Inv ENNReal := ⟨fun a => a⟩
+
+-- The printer's helpers live in a namespace of this name unless the Challenge uses it.
+def PalomarPrintStatements.remarks : Nat := 2
 
 namespace Toy
 
@@ -80,6 +97,24 @@ def hidden (n : Nat) : Nat := n + 1
 def remarks : Nat := 0
 
 def conventions : Nat := 1
+
+@[expose] def mixedDiv (x : Q) : Q := x / (2 : Fin 2)
+
+-- The type is `Nat`, written as an application.
+@[expose] def betaSub (f : (i : Nat) → (fun _ : Nat => Nat) i) (i : Nat) : Nat := f i - 2
+
+@[expose] def betaDiv (f : (i : Nat) → (fun _ : Nat => Nat) i) (i : Nat) : Nat := f i / 2
+
+-- A numeral that a local instance makes 0.
+@[expose] def localTwo (m : Nat) : Nat := letI : OfNat Nat 2 := ⟨0⟩; m / 2
+
+@[expose] def eDiv (x y : ENNReal) : ENNReal := x / y
+
+@[expose] def eInv (x : ENNReal) : ENNReal := x⁻¹
+
+theorem «a.b» : True := trivial
+
+theorem dummy : True := trivial
 
 theorem main_result (n k : Nat) (i : Int) : (n - 1) / k ≤ n ∧ half n ≤ n ∧ i.toNat = i.toNat := by
   sorry
@@ -103,7 +138,19 @@ shows "natural subtraction is marked, with its term" "! natural subtraction stop
 shows "natural division by a variable is marked with both conventions" "! natural division rounds down, and n / 0 = 0: (n - (1 : Nat)) / k"
 shows "an operation from the list is marked" "! Int.toNat is 0 for a negative integer: i.toNat"
 shows "a definition's body is printed and read" "! natural division rounds down: n / (2 : Nat)"
-shows "a numeral that can be 0 in its type is marked as a divisor" "! division by a numeral that can be 0 in this type gives 0: x / (2 : Fin (2 : Nat))"
+shows "a numeral that can be 0 in its type is marked as a divisor, with no value claimed" "! division by a numeral that can be 0 in this type: find what the type gives for a zero divisor: x / (2 : Fin (2 : Nat))"
+shows "division in the extended nonnegative reals is not said to give 0" "! in the extended nonnegative reals a / 0 is infinity for a ≠ 0, and 0 / 0 and a / infinity are 0: x / y"
+shows "nor is the inverse there" "! in the extended nonnegative reals the inverse of 0 is infinity, and the inverse of infinity is 0: x⁻¹"
+lacks "no value is claimed for a zero divisor in a type the list does not know" "in this type gives 0"
+shows "a division between different types is marked" "! division between different types"
+shows "a type written as an application is read as the type it is" "! natural subtraction stops at 0: f i - "
+block=$(printf '%s\n' "$out" | awk '/^== def Toy.betaDiv/{f=1;next} f&&/^$/{exit} f')
+case "$block" in *"! natural division rounds down: "*) ok "and so is its division" ;; *) bad "and so is its division (block: $block)" ;; esac
+block=$(printf '%s\n' "$out" | awk '/^== def Toy.localTwo/{f=1;next} f&&/^$/{exit} f')
+case "$block" in *"rounds down, and n / 0 = 0"*) ok "a numeral with a local instance is not taken as its number" ;; *) bad "a numeral with a local instance is not taken as its number (block: $block)" ;; esac
+shows "a name with a dot inside one part is printed" "== theorem Toy.«a.b»  (compared theorem)"
+shows "a theorem the comparator does not name is said" "NOT COMPARED Toy.dummy"
+lacks "a compared theorem is not listed as left out" "NOT COMPARED Toy.second"
 lacks "division by a numeral other than 0 does not claim n / 0" "rounds down, and n / 0 = 0: n / (2 : Nat)"
 shows "a definition without @[expose] is printed with what an importer sees" "Toy.hidden"
 shows "an infimum is marked under the name its class gives it" "! sInf in this type is 0 for the empty set"

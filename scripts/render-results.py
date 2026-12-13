@@ -17,8 +17,10 @@ a place: a README without the markers is left as it is. `--check` passes such a 
 says that its table is not managed.
 
 `--notes` prints `Compared theorems (n):`, `Not included:` and `Divergences:`, in the layout of
-Stage 5. The first paragraph and `Related:` are yours to write. It turns the symbols it knows
-into plain characters and names on standard error any it does not know.
+Stage 5. Under the first there is one line for each row that names a compared theorem, with every
+compared theorem the row names: a row's note is about all of them, and a theorem named in two
+rows is in two lines. The first paragraph and `Related:` are yours to write. It turns the symbols
+it knows into plain characters and names on standard error any it does not know.
 
 It reads the files and writes nothing but README.md under `--write`. Exit 0 when done, 1 when
 `--check` finds a difference or a file cannot be used, 2 for a table that still holds the
@@ -38,11 +40,12 @@ END = "<!-- results-table:end -->"
 # Symbols the notes may not carry (Stage 5: plain characters only), with what to write instead.
 PLAIN = {
     "≥": ">=", "≤": "<=", "≠": "!=", "→": "->", "←": "<-", "↔": "<->", "⟹": "=>", "⇒": "=>",
-    "×": "x", "·": "*", "∈": " in ", "∉": " not in ", "⊆": " subseteq ", "⊂": " subset ",
+    "×": "*", "·": "*", "∈": " in ", "∉": " not in ", "⊆": " subseteq ", "⊂": " subset ",
     "∀": "for all ", "∃": "there exists ", "∞": "infinity", "√": "sqrt ", "≈": "~", "∑": "sum ",
-    "±": "+/-", "‖": "||", "∝": " proportional to ", "≃": " simeq ", "≅": " cong ", "⋆": "*", "∘": " o ",
+    "±": "+/-", "‖": "||", "∝": " proportional to ", "≃": " simeq ", "≅": " cong ", "⋆": "*", "∘": " circ ",
     "∏": "prod ", "∩": " intersect ", "∪": " union ", "⌊": "floor(", "⌋": ")", "⌈": "ceil(", "⌉": ")",
-    "ℝ": "R", "ℕ": "N", "ℤ": "Z", "ℚ": "Q", "ℂ": "C", "ℓ": "l",
+    # Doubled, as they are often typed: a text with the reals and a radius R must keep them apart.
+    "ℝ": "RR", "ℕ": "NN", "ℤ": "ZZ", "ℚ": "QQ", "ℂ": "CC", "ℓ": "ell",
     "α": "alpha", "β": "beta", "γ": "gamma", "δ": "delta", "ε": "epsilon", "θ": "theta",
     "λ": "lambda", "μ": "mu", "π": "pi", "ρ": "rho", "σ": "sigma", "τ": "tau", "φ": "phi",
     "χ": "chi", "ψ": "psi", "ω": "omega", "Γ": "Gamma", "Δ": "Delta", "Λ": "Lambda",
@@ -100,12 +103,18 @@ def table(rows: list[dict]) -> str:
 def plain(value: str, unknown: set[str]) -> str:
     """`value` in plain characters. A raised or lowered run becomes ^... or _...; what is not known is kept and reported.
 
-    Symbols that differ stay different (`subset` and `subseteq`, as TeX names them), and a run of
-    more than a number or a letter is put in brackets, so that x^(n+1) is not read as x^n + 1.
+    Two things that differ in the source differ here: `subset` and `subseteq` (as TeX names them),
+    the reals `RR` and a letter `R`, `ell` and `l`. A raised or lowered run is put in brackets
+    unless it is a number or one letter with no letter or digit after it, so that x^(n+1) is not
+    read as x^n + 1, nor x^(2)3 as x^23.
     """
     def run_of(table, mark):
-        return lambda match: mark + (lambda s: s if re.fullmatch(r"[0-9]+|[a-z]", s) else f"({s})")(
-            "".join(table[c] for c in match.group(0)))
+        def write(match):
+            run = "".join(table[c] for c in match.group(0))
+            after = match.string[match.end():match.end() + 1]
+            bare = re.fullmatch(r"[0-9]+|[a-z]", run) and not (after.isascii() and after.isalnum())
+            return mark + (run if bare else f"({run})")
+        return write
     value = re.sub("[" + "".join(SUPERSCRIPT) + "]+", run_of(SUPERSCRIPT, "^"), value)
     value = re.sub("[" + "".join(SUBSCRIPT) + "]+", run_of(SUBSCRIPT, "_"), value)
     out = []
@@ -113,7 +122,7 @@ def plain(value: str, unknown: set[str]) -> str:
     for char in value:
         if char in PLAIN:
             new = PLAIN[char]
-            spelled = len(new) > 1 and new.isalpha()
+            spelled = len(new) > 1 and new.isalpha() and new.isascii()
             # "αΛ" is two letters: keep them apart once each is a word.
             if spelled and out and out[-1][-1:].isalnum():
                 out.append(" ")
@@ -136,30 +145,29 @@ def notes(rows: list[dict], compared: list[str], divergences: str) -> tuple[str,
     parts = []
     lines = []
     listed: set[str] = set()
-    # One line for each theorem. Where several rows name it, the row that names the fewest speaks
-    # for it, and of two that name as few, the one whose status is not `proved`: a line must never
-    # read as more than the table says.
+    # One line for each row that names a compared theorem, with all the compared theorems it names:
+    # a row's note is about all of them, so it is never given to one of them alone, and a theorem
+    # named in two rows is in two lines, each with its row's status.
     named = [[name for name in lean_names(row.get("lean")) if name in compared] for row in rows]
     word = [(text(row.get("status")).lower().replace(":", " ").split() or [""])[0] for row in rows]
-    owner = {}
     statuses: dict[str, set[str]] = {}
     for index, names in enumerate(named):
         for name in names:
-            statuses.setdefault(name, set()).add(word[index])
-            best = owner.get(name)
-            if best is None or (len(names), word[index] == "proved") < (len(named[best]), word[best] == "proved"):
-                owner[name] = index
+            statuses.setdefault(name, set()).add(word[index] or "no status")
     mixed = [f"{name} ({', '.join(sorted(statuses[name]))})" for name in compared if len(statuses.get(name, ())) > 1]
     for index, row in enumerate(rows):
-        names = [name for name in named[index] if owner[name] == index]
+        names = named[index]
         if not names:
             continue
         listed.update(names)
         status = text(row.get("status"))
         said = text(row.get("note")) or text(row.get("source"))
-        # `proved` is what a reader assumes: any other status is said first, so that no line reads as more.
+        # `proved` is what a reader assumes: any other status is said first, so that no line reads as
+        # more. It is left out only where the note opens with it as a label ("Conditional: ...",
+        # "Partial (finite sums)."): "Partial sums are bounded" is a sentence and not a label.
         lead = status[:1].upper() + status[1:].rstrip(".") + ". "
-        if not status or status.lower() == "proved" or said.lower().startswith(word[index]):
+        labelled = word[index] and re.match(re.escape(word[index]) + r"\s*[:.(]", said.lower())
+        if not status or status.lower() == "proved" or labelled:
             lead = ""
         lines.append(f"- {', '.join(names)}: {plain(lead + said, unknown)}")
     missing = [name for name in compared if name not in listed]
@@ -216,7 +224,7 @@ def main() -> int:
         body, unknown, missing, mixed = notes(rows, compared, text(divergences))
         print(body)
         for name in mixed:
-            print(f"warning: {name} is named in rows of different statuses. Its line is from one of them: check it by hand.", file=sys.stderr)
+            print(f"warning: {name} is named in rows of different statuses. Each row has its line: check that no line reads as more than the others allow.", file=sys.stderr)
         for name in missing:
             print(f"warning: {name} is in {args.comparator} and no row names it, so the notes do not list it.", file=sys.stderr)
         if unknown:

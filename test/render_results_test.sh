@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+# Tests for scripts/render-results.py, in a throwaway folder. Ruby reads the YAML; Lean is not needed.
+# Usage: test/render_results_test.sh
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+script="$root/scripts/render-results.py"
+work=$(mktemp -d "${TMPDIR:-/tmp}/render-results-test.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+
+failures=0
+ok() { echo "ok    $1"; }
+bad() { echo "FAIL  $1"; failures=$((failures + 1)); }
+expect() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (got '$2', wanted '$3')"; fi; }
+shows() { case "$out" in *"$2"*) ok "$1" ;; *) bad "$1 (output lacks '$2')" ;; esac; }
+lacks() { case "$out" in *"$2"*) bad "$1 (output has '$2')" ;; *) ok "$1" ;; esac; }
+
+row() { # source lean module status note
+  printf '    - source: "%s"\n      lean: "%s"\n      module: "%s"\n      status: "%s"\n      note: "%s"\n' "$1" "$2" "$3" "$4" "$5"
+}
+run() { out=$(cd "$work" && python3 -I "$script" "$@" 2>&1); code=$?; }
+
+# The template's own file: placeholders, no table to write.
+out=$(cd "$root" && python3 -I "$script" 2>&1); code=$?
+expect "the template's placeholders: exit 2" "$code" 2
+shows "the template's placeholders are recognised" "still holds the template's placeholders"
+
+{
+  printf 'fidelity:\n  divergences: >-\n    The domain is Fin n → ℝ,\n    not a Hilbert space.\n'
+  printf 'alignment:\n  namespace: "P"\n  inventory: "all-results"\n  statements:\n'
+  row "arXiv:2601.12345v2, Theorem 1 and Theorem 2" "P.main, P.second" "Challenge" "proved" "Both bounds, for n ≥ 2."
+  row "arXiv:2601.12345v2, Theorem 1" "P.main" "Challenge" "proved" "χ(ℝ⁴) ≤ 43 | the upper bound."
+  row "arXiv:2601.12345v2, Theorem 2" "P.second" "Challenge" "conditional" "The hypothesis hB assumes a cited theorem, γ₈ ≤ 2."
+  row "arXiv:2601.12345v2, Corollary 3" "P.third" "Challenge" "partial: the upper bound" "Partial, the upper bound only; uses ∮."
+  row "arXiv:2601.12345v2, Remark 4 (sharpness)" "none" "none" "not formalized" "Left out at Gate 1."
+} > "$work/formalization.yaml"
+printf '{"theorem_names": ["P.main", "P.second", "P.third", "P.fourth"]}\n' > "$work/comparator.json"
+
+# 1. The table.
+run
+expect "a table is printed: exit 0" "$code" 0
+shows "the header row" "| In the paper | Lean declaration | Status | Note |"
+shows "a row, with its declaration as code" '| arXiv:2601.12345v2, Theorem 2 | `P.second` | conditional | The hypothesis hB assumes a cited theorem, γ₈ ≤ 2. |'
+shows "several declarations share a cell" '`P.main`<br>`P.second`'
+shows "a bar inside a note is escaped" 'χ(ℝ⁴) ≤ 43 \| the upper bound.'
+shows "a result with no declaration says none" "| arXiv:2601.12345v2, Remark 4 (sharpness) | none | not formalized | Left out at Gate 1. |"
+expect "one line for each row, and two of header" "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" 7
+
+# 2. The README: never a place of the script's choosing.
+printf '# A formalization\n\nText above.\n' > "$work/README.md"
+cp "$work/README.md" "$work/before.md"
+run --check
+expect "a README without markers passes the check" "$code" 0
+shows "and is called not managed" "not managed"
+run --write
+expect "a README without markers is not written" "$code" 1
+shows "the markers are given" "<!-- results-table:begin -->"
+if cmp -s "$work/README.md" "$work/before.md"; then ok "that README is left as it was"; else bad "that README is left as it was"; fi
+
+printf '# A formalization\n\nText above.\n\n<!-- results-table:begin -->\nan old table\n<!-- results-table:end -->\n\nText below.\n' > "$work/README.md"
+run --check
+expect "a table that differs fails the check" "$code" 1
+shows "the failure says how to fix it" "render-results.py --write"
+run --write
+expect "the table is written between the markers" "$code" 0
+out=$(cat "$work/README.md")
+shows "the table is in the README" '| arXiv:2601.12345v2, Theorem 2 | `P.second` | conditional |'
+shows "the text above is kept" "Text above."
+shows "the text below is kept" "Text below."
+lacks "the old table is gone" "an old table"
+run --check
+expect "the check passes after the write" "$code" 0
+cp "$work/README.md" "$work/before.md"
+run --write
+if cmp -s "$work/README.md" "$work/before.md"; then ok "a second write changes nothing"; else bad "a second write changes nothing"; fi
+
+printf '<!-- results-table:begin -->\n<!-- results-table:begin -->\n<!-- results-table:end -->\n' > "$work/README.md"
+run --write
+expect "two begin markers are an error" "$code" 1
+
+# 3. The notes.
+run --notes
+expect "the notes are printed: exit 0" "$code" 0
+shows "the count is of comparator.json" "Compared theorems (4):"
+shows "one line for a theorem, from the row that names only it" "- P.main: chi(R^4) <= 43 | the upper bound."
+lacks "the shared row does not give it a second line" "- P.main, P.second"
+shows "a status other than proved is said first" "- P.second: Conditional. The hypothesis hB assumes a cited theorem, gamma_8 <= 2."
+shows "a note that already starts with the status is not given it twice" "- P.third: Partial, the upper bound only"
+shows "what is not formalized is listed" "Not included: arXiv:2601.12345v2, Remark 4 (sharpness) (Left out at Gate 1)."
+shows "the divergences are one line in plain characters" "Divergences: The domain is Fin n -> R, not a Hilbert space."
+shows "a compared theorem with no row is reported" "warning: P.fourth is in comparator.json and no row names it"
+shows "a symbol it does not know is named" "kept as they are: ∮"
+lacks "no symbol it knows is left" "≤"
+
+echo
+if [ "$failures" -eq 0 ]; then
+  echo "all passed"
+else
+  echo "$failures failed"
+  exit 1
+fi

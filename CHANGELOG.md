@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.20.0 — 2026-12-13
+
+From one formalization of fifteen theorems. Its statements passed three rounds of audit. Afterwards a reader found that the README said "non-vacuity is proved" where the sanity theorem instantiates the hypotheses at two lattices and a cited theorem stays a hypothesis, and gave a bound in the paper's words where the Lean statement uses a narrower condition. No audit round had been asked to read those sentences against the declarations, and the README did not exist when the audit ran. The statements themselves were right. This release makes the descriptions something that is checked, says each of them once, and gives the auditor what the source does not show.
+
+New:
+- **The auditor checks what the files say about the statements** (`.claude/agents/statement-auditor.md`, item 8). `status.scope`, `fidelity.divergences`, the rows' notes, the doc comments, and the README and Zenodo description where it is given them: each sentence that says what is stated, proved or checked is read against the declaration it names. A sentence that claims more fails. Three cases are named: the sanity theorem, which shows the hypotheses hold at the objects it instantiates and no more; a conditional theorem described without its hypothesis; and the paper's words used for a statement with a narrower condition. The output has a section for them.
+- **The descriptions are checked again once the README exists** (`docs/PROTOCOL.md`, Stage 4). After the README is written, the `statement-auditor` role runs once more, read-only and in a fresh context, on item 8 only, without the paper's source. It changes no statement and needs no new pin. `review.notes` records it as a check of the descriptions, not a second audit.
+- **The auditor lists the paper's results before it opens the table** (item 7). A table read first is hard to see past.
+- **The sanity theorem says what it instantiates** (Stage 2, step 3). A hypothesis that is itself a universal statement can be checked there only at particular objects, and the files say that it is not proved here.
+- **`./scripts/print-statements.sh` prints the Challenge as Lean reads it.** For each definition and theorem, in the order of the file: the elaborated type with the type on every coercion and numeral, a definition's body, and a line starting with `!` for each operation from a fixed list whose value on some input is a convention (natural subtraction and division, division by a term that can be 0, `Real.sqrt`, `Real.log`, an infimum of reals, `Nat.card`, an index, `Int.toNat`, and others). The source does not show which type a `/` is in; this does. It never fails a statement. Stage 2 writes its output to `.swarm/statements-elaborated.txt` and gives it to the auditor, who answers each line (item 3, and a new section of the output).
+- **`python3 scripts/render-results.py` writes the README's table of results from `formalization.yaml`.** `--write` replaces what is between `<!-- results-table:begin -->` and `<!-- results-table:end -->` and nothing else; it never chooses a place, and leaves a README without the markers alone. `--check` exits 1 when the README's table is not the one in the metadata. Stage 4 says to use it in place of a table written by hand.
+- **`render-results.py --notes` prints the table's parts of the Palomar notes:** `Compared theorems (n):`, one line for each theorem from the row that names it, with any status other than `proved` said first; `Not included:`; and `Divergences:`. Plain characters, in the layout of Stage 5. It reports a symbol it could not write out and a compared theorem that no row names. Stage 5 says to start from it, to shorten and never add, and that a wrong line means a wrong row.
+
+Unchanged:
+- What passes and fails a statement. Items 1 to 7 of the rubric say what they said; item 3 gains an input and item 7 an order of work.
+- The pin. The check of the descriptions in Stage 4 changes no statement.
+- CI. Neither new script runs there, and `--check` is not a gate. `test/render_results_test.sh` needs Ruby and no Lean; `test/print_statements_test.sh` runs Lean on a small project without Mathlib. Neither is in `ci.yml` yet.
+- A repository made from an earlier version. The guidance names each new script with "where the repository has it", since `./scripts/update-guidance.sh` copies guidance and not scripts; it lists the two as missing.
+
+This changes the statement auditor's instructions and Stage 5, so `./scripts/update-guidance.sh` stops for the owner (exit 3) before applying it.
+
 ## 0.19.0 — 2026-12-05
 
 From the second release of a registered formalization. The release script ended, as it always had, with three steps for the owner: edit the Zenodo record, add the work to ORCID, link both in the README. None of the first two was left. The record already named the Palomar entry, because `.zenodo.json` had carried it since the first release, and the ORCID entry names the all-versions DOI, which does not change. The third was one commit, needed only because the README named each version. The list was printed without looking, and the owner took it for work.

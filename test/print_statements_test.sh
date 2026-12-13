@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+# Tests for scripts/print-statements.sh, on a throwaway Lake project that needs no Mathlib.
+# Unlike most of the script tests this one runs Lean itself: it needs `lake`, and the
+# toolchain named in lean-toolchain.
+# Usage: test/print_statements_test.sh
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+if ! command -v lake >/dev/null 2>&1; then
+  echo "error: this test runs Lean; lake was not found" >&2
+  exit 1
+fi
+work=$(mktemp -d "${TMPDIR:-/tmp}/print-statements-test.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+
+failures=0
+ok() { echo "ok    $1"; }
+bad() { echo "FAIL  $1"; failures=$((failures + 1)); }
+expect() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (got '$2', wanted '$3')"; fi; }
+shows() { case "$out" in *"$2"*) ok "$1" ;; *) bad "$1 (output lacks '$2')" ;; esac; }
+lacks() { case "$out" in *"$2"*) bad "$1 (output has '$2')" ;; *) ok "$1" ;; esac; }
+
+p="$work/p"
+mkdir -p "$p/scripts"
+cp "$root/scripts/print-statements.sh" "$p/scripts/print-statements.sh"
+cp "$root/lean-toolchain" "$p/lean-toolchain"
+cat > "$p/lakefile.toml" <<'EOF'
+name = "p"
+defaultTargets = ["Challenge"]
+
+[[lean_lib]]
+name = "Challenge"
+EOF
+comparator() {
+  cat > "$p/comparator.json" <<EOF
+{
+  "challenge_module": "Challenge",
+  "solution_module": "Solution",
+  "theorem_names": [$1],
+  "definition_names": [],
+  "permitted_axioms": ["propext", "Quot.sound", "Classical.choice"]
+}
+EOF
+}
+run() { out=$(cd "$p" && ./scripts/print-statements.sh 2>&1); status=$?; }
+
+# 1. Definitions and theorems, in the order of the file, with what the source does not show.
+comparator '"Toy.main_result", "Toy.second"'
+cat > "$p/Challenge.lean" <<'EOF'
+module
+
+public section
+
+namespace Toy
+
+structure Ev where
+  f : Nat → Nat
+  h : ∀ i, ∃ a, f i = 2 * a
+
+@[expose] def half (n : Nat) : Nat := n / 2
+
+@[expose] def dbl (e : Ev) : Ev where
+  f := fun i => 2 * e.f i
+  h := by intro i; exact ⟨e.f i, rfl⟩
+
+def hidden (n : Nat) : Nat := n + 1
+
+theorem main_result (n k : Nat) (i : Int) : (n - 1) / k ≤ n ∧ half n ≤ n ∧ i.toNat = i.toNat := by
+  sorry
+
+theorem second (n : Nat) : n + 2 = 2 + n := by
+  sorry
+
+end Toy
+EOF
+run
+expect "a Challenge that builds is printed" "$status" "0"
+shows "the header says what the file is" "Elaborated statements of Challenge"
+shows "a compared theorem is marked as one" "== theorem Toy.main_result  (compared theorem)"
+shows "names are printed from the theorems' namespace" "half n ≤ n"
+shows "a numeral carries its type" "(1 : Nat)"
+shows "natural subtraction is marked, with its term" "! natural subtraction stops at 0: n - (1 : Nat)"
+shows "natural division by a variable is marked with both conventions" "! natural division rounds down, and n / 0 = 0: (n - (1 : Nat)) / k"
+shows "an operation from the list is marked" "! Int.toNat is 0 for a negative integer: i.toNat"
+shows "a definition's body is printed and read" "! natural division rounds down: n / (2 : Nat)"
+lacks "division by a numeral other than 0 does not claim n / 0" "rounds down, and n / 0 = 0: n / (2 : Nat)"
+shows "a definition without @[expose] is printed with what an importer sees" "Toy.hidden"
+lacks "a generated helper is not listed" "_proof_"
+shows "the count is given" "declarations,"
+first=$(printf '%s\n' "$out" | grep -n '^== ' | grep -n 'Toy.half' | cut -d: -f1)
+second=$(printf '%s\n' "$out" | grep -n '^== ' | grep -n 'Toy.main_result' | cut -d: -f1)
+if [ -n "$first" ] && [ -n "$second" ] && [ "$first" -lt "$second" ]; then ok "declarations keep the order of the file"; else bad "declarations keep the order of the file (half at '$first', main_result at '$second')"; fi
+block=$(printf '%s\n' "$out" | awk '/^== theorem Toy.second/{f=1;next} f&&/^$/{exit} f')
+case "$block" in *"!"*) bad "a statement with none of the listed operations has no mark" ;; *) ok "a statement with none of the listed operations has no mark" ;; esac
+
+# 2. A name in comparator.json that the Challenge does not declare is reported, not skipped.
+comparator '"Toy.main_result", "Toy.absent"'
+run
+expect "a missing compared theorem does not stop the printing" "$status" "0"
+shows "a missing compared theorem is named" "MISSING Toy.absent"
+
+# 3. A Challenge that does not build is an error, with Lean's message.
+comparator '"Toy.main_result"'
+printf 'module\n\npublic section\n\ntheorem main_result : (1 : Nat) = := by sorry\n' > "$p/Challenge.lean"
+run
+expect "a Challenge that does not build exits 1" "$status" "1"
+shows "the failure says what happened" "does not build"
+
+echo
+if [ "$failures" -eq 0 ]; then
+  echo "all passed"
+else
+  echo "$failures failed"
+  exit 1
+fi

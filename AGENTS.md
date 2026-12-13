@@ -28,7 +28,7 @@ Binding Palomar requirements live upstream. Defer to them and to the vendored sc
 
 1. **Modules, and no stray `.lean` files.** Every `.lean` file starts with `module`, with any doc comment after it. Never leave a scratch `.lean` file in the repository, even an ignored one: probe with `lake env lean --stdin`, and keep throwaway scripts outside the repository (`/tmp` or your harness's scratch folder). Scripts that generate data a proof relies on belong in `tools/`.
 2. **Challenge/Solution parity.** Every custom definition restated in `Challenge.lean` lives in `<Name>/Defs.lean`, in the same order. Proofs go in `Basic.lean` and `Lemmas/*.lean`. Check with `./scripts/check-statements.sh`.
-3. **Audit pin.** After the Statement Audit passes, pin `Challenge.lean` and `comparator.json` with `python3 scripts/check-audit-pin.py --record --auditor "..." --drafter "..."`. Never edit either without a new audit and a new pin.
+3. **Audit pin.** After the Statement Audit passes, pin `Challenge.lean` and `comparator.json` with `python3 scripts/check-audit-pin.py --record --auditor "..." --drafter "..."`. Never edit either without a new audit and a new pin. The one exception is a change to comments alone in `Challenge.lean`, which is shown and pinned as `docs/PROTOCOL.md`, Stage 4, says.
 4. **Non-vacuity.** `<Name>/Basic.lean` proves the main theorem's hypotheses can hold together.
 5. **Toolchain parity.** `lean-toolchain` matches Mathlib's (`./scripts/check-toolchain-sync.sh`).
 6. **No unlinked run results.** Never write that a run passed external kernels unless it links the GitHub Actions run, and never in `formalization.yaml`, `.zenodo.json` or `CITATION.cff` (`python3 scripts/lint-claims.py`).

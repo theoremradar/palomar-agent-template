@@ -68,11 +68,18 @@ structure Ev where
 
 @[expose] def half (n : Nat) : Nat := n / 2
 
+@[expose] def finHalf (x : Fin 2) : Fin 2 := x / 2
+
 @[expose] def dbl (e : Ev) : Ev where
   f := fun i => 2 * e.f i
   h := by intro i; exact ⟨e.f i, rfl⟩
 
 def hidden (n : Nat) : Nat := n + 1
+
+-- The printer has helpers of its own called `remarks` and `conventions`: these must not clash.
+def remarks : Nat := 0
+
+def conventions : Nat := 1
 
 theorem main_result (n k : Nat) (i : Int) : (n - 1) / k ≤ n ∧ half n ≤ n ∧ i.toNat = i.toNat := by
   sorry
@@ -96,6 +103,7 @@ shows "natural subtraction is marked, with its term" "! natural subtraction stop
 shows "natural division by a variable is marked with both conventions" "! natural division rounds down, and n / 0 = 0: (n - (1 : Nat)) / k"
 shows "an operation from the list is marked" "! Int.toNat is 0 for a negative integer: i.toNat"
 shows "a definition's body is printed and read" "! natural division rounds down: n / (2 : Nat)"
+shows "a numeral that can be 0 in its type is marked as a divisor" "! division by a numeral that can be 0 in this type gives 0: x / (2 : Fin (2 : Nat))"
 lacks "division by a numeral other than 0 does not claim n / 0" "rounds down, and n / 0 = 0: n / (2 : Nat)"
 shows "a definition without @[expose] is printed with what an importer sees" "Toy.hidden"
 shows "an infimum is marked under the name its class gives it" "! sInf in this type is 0 for the empty set"
@@ -110,10 +118,12 @@ block=$(printf '%s\n' "$out" | awk '/^== theorem Toy.second/{f=1;next} f&&/^$/{e
 case "$block" in *"!"*) bad "a statement with none of the listed operations has no mark" ;; *) ok "a statement with none of the listed operations has no mark" ;; esac
 
 # 2. A name in comparator.json that the Challenge does not declare is reported, not skipped.
-comparator '"Toy.main_result", "Toy.absent"'
+comparator '"Toy.main_result", "Toy.absent", "Absent.thm"'
 run
 expect "a missing compared theorem does not stop the printing" "$status" "0"
 shows "a missing compared theorem is named" "MISSING Toy.absent"
+shows "and so is one whose namespace does not exist" "MISSING Absent.thm"
+shows "a definition named like one of the printer's helpers is printed" "== def Toy.remarks"
 
 # 3. A Challenge that does not build is an error, with Lean's message.
 comparator '"Toy.main_result"'

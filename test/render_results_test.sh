@@ -34,8 +34,10 @@ shows "the template's placeholders are recognised" "still holds the template's p
   row "arXiv:2601.12345v2, Theorem 2" "P.second" "Challenge" "conditional" "The hypothesis hB assumes a cited theorem, γ₈ ≤ 2."
   row "arXiv:2601.12345v2, Corollary 3" "P.third" "Challenge" "partial: the upper bound" "Partial, the upper bound only; uses ∮."
   row "arXiv:2601.12345v2, Remark 4 (sharpness)" "none" "none" "not formalized" "Left out at Gate 1."
+  row "arXiv:2601.12345v2, Lemma 5" "P.fifth, P.aux" "Challenge" "proved" "For xⁿ⁺¹ ≤ y² and A ⊂ B ⊆ C, with a₁₂ and b⁻¹."
+  row "arXiv:2601.12345v2, Lemma 5, second part" "P.fifth" "Challenge" "conditional" "The hypothesis hC assumes a cited theorem."
 } > "$work/formalization.yaml"
-printf '{"theorem_names": ["P.main", "P.second", "P.third", "P.fourth"]}\n' > "$work/comparator.json"
+printf '{"theorem_names": ["P.main", "P.second", "P.third", "P.fourth", "P.fifth"]}\n' > "$work/comparator.json"
 
 # 1. The table.
 run
@@ -45,7 +47,7 @@ shows "a row, with its declaration as code" '| arXiv:2601.12345v2, Theorem 2 | `
 shows "several declarations share a cell" '`P.main`<br>`P.second`'
 shows "a bar inside a note is escaped" 'χ(ℝ⁴) ≤ 43 \| the upper bound.'
 shows "a result with no declaration says none" "| arXiv:2601.12345v2, Remark 4 (sharpness) | none | not formalized | Left out at Gate 1. |"
-expect "one line for each row, and two of header" "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" 7
+expect "one line for each row, and two of header" "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" 9
 
 # 2. The README: never a place of the script's choosing.
 printf '# A formalization\n\nText above.\n' > "$work/README.md"
@@ -82,7 +84,7 @@ expect "two begin markers are an error" "$code" 1
 # 3. The notes.
 run --notes
 expect "the notes are printed: exit 0" "$code" 0
-shows "the count is of comparator.json" "Compared theorems (4):"
+shows "the count is of comparator.json" "Compared theorems (5):"
 shows "one line for a theorem, from the row that names only it" "- P.main: chi(R^4) <= 43 | the upper bound."
 lacks "the shared row does not give it a second line" "- P.main, P.second"
 shows "a status other than proved is said first" "- P.second: Conditional. The hypothesis hB assumes a cited theorem, gamma_8 <= 2."
@@ -91,6 +93,30 @@ shows "what is not formalized is listed" "Not included: arXiv:2601.12345v2, Rema
 shows "the divergences are one line in plain characters" "Divergences: The domain is Fin n -> R, not a Hilbert space."
 shows "a compared theorem with no row is reported" "warning: P.fourth is in comparator.json and no row names it"
 shows "a symbol it does not know is named" "kept as they are: ∮"
+shows "of two rows that name a theorem alone, the one that is not proved speaks" "- P.fifth: Conditional. The hypothesis hC assumes a cited theorem."
+shows "and the theorem is reported for a check by hand" "warning: P.fifth (conditional, proved) is named in rows of different statuses"
+lacks "a theorem whose rows agree is not reported" "warning: P.main"
+
+# 4. Symbols: what differs stays different, and a raised run keeps its extent.
+{
+  printf 'alignment:\n  namespace: "P"\n  statements:\n'
+  row "arXiv:2601.12345v2, Lemma 5" "P.third" "Challenge" "proved" "For xⁿ⁺¹ ≤ y² and A ⊂ B ⊆ C, with a₁₂, b⁻¹, cⁿ and dᵢ₊₁."
+} > "$work/only.yaml"
+run --notes --metadata only.yaml
+expect "the notes are printed: exit 0" "$code" 0
+shows "a raised sum is bracketed, a raised number is not" "x^(n+1) <= y^2"
+shows "strict and weak inclusion are written differently" "A subset B subseteq C"
+shows "a lowered number, a raised negative, a raised letter, a lowered sum" "a_12, b^(-1), c^n and d_(i+1)."
+
+# 5. A row with no status is a fault for check-alignment.py to report, not a crash here.
+{
+  printf 'alignment:\n  namespace: "P"\n  statements:\n'
+  row "arXiv:2601.12345v2, Lemma 5" "P.third" "Challenge" "" "A note."
+} > "$work/blank.yaml"
+run --notes --metadata blank.yaml
+expect "a row with an empty status does not stop the notes" "$code" 0
+shows "its line is printed from the note" "- P.third: A note."
+
 lacks "no symbol it knows is left" "≤"
 
 echo

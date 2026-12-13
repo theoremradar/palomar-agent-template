@@ -38,9 +38,9 @@ END = "<!-- results-table:end -->"
 # Symbols the notes may not carry (Stage 5: plain characters only), with what to write instead.
 PLAIN = {
     "≥": ">=", "≤": "<=", "≠": "!=", "→": "->", "←": "<-", "↔": "<->", "⟹": "=>", "⇒": "=>",
-    "×": "x", "·": "*", "∈": " in ", "∉": " not in ", "⊆": " subset of ", "⊂": " subset of ",
+    "×": "x", "·": "*", "∈": " in ", "∉": " not in ", "⊆": " subseteq ", "⊂": " subset ",
     "∀": "for all ", "∃": "there exists ", "∞": "infinity", "√": "sqrt ", "≈": "~", "∑": "sum ",
-    "±": "+/-", "‖": "||", "∝": " proportional to ", "≃": " ~= ", "≅": " ~= ", "⋆": "*", "∘": " o ",
+    "±": "+/-", "‖": "||", "∝": " proportional to ", "≃": " simeq ", "≅": " cong ", "⋆": "*", "∘": " o ",
     "∏": "prod ", "∩": " intersect ", "∪": " union ", "⌊": "floor(", "⌋": ")", "⌈": "ceil(", "⌉": ")",
     "ℝ": "R", "ℕ": "N", "ℤ": "Z", "ℚ": "Q", "ℂ": "C", "ℓ": "l",
     "α": "alpha", "β": "beta", "γ": "gamma", "δ": "delta", "ε": "epsilon", "θ": "theta",
@@ -98,20 +98,19 @@ def table(rows: list[dict]) -> str:
 
 
 def plain(value: str, unknown: set[str]) -> str:
-    """`value` in plain characters. A raised or lowered run becomes ^... or _...; what is not known is kept and reported."""
+    """`value` in plain characters. A raised or lowered run becomes ^... or _...; what is not known is kept and reported.
+
+    Symbols that differ stay different (`subset` and `subseteq`, as TeX names them), and a run of
+    more than a number or a letter is put in brackets, so that x^(n+1) is not read as x^n + 1.
+    """
+    def run_of(table, mark):
+        return lambda match: mark + (lambda s: s if re.fullmatch(r"[0-9]+|[a-z]", s) else f"({s})")(
+            "".join(table[c] for c in match.group(0)))
+    value = re.sub("[" + "".join(SUPERSCRIPT) + "]+", run_of(SUPERSCRIPT, "^"), value)
+    value = re.sub("[" + "".join(SUBSCRIPT) + "]+", run_of(SUBSCRIPT, "_"), value)
     out = []
-    previous = ""
     word = False  # the last thing written was a spelled-out letter, such as "alpha"
     for char in value:
-        if char in SUPERSCRIPT:
-            out.append(("" if previous == "sup" else "^") + SUPERSCRIPT[char])
-            previous = "sup"
-            continue
-        if char in SUBSCRIPT:
-            out.append(("" if previous == "sub" else "_") + SUBSCRIPT[char])
-            previous = "sub"
-            continue
-        previous = ""
         if char in PLAIN:
             new = PLAIN[char]
             spelled = len(new) > 1 and new.isalpha()
@@ -130,19 +129,27 @@ def plain(value: str, unknown: set[str]) -> str:
     return re.sub(r" {2,}", " ", "".join(out)).replace("sqrt (", "sqrt(").replace("( ", "(").strip()
 
 
-def notes(rows: list[dict], compared: list[str], divergences: str) -> tuple[str, set[str], list[str]]:
-    """The parts of the notes the table decides, the symbols left in them, and the compared theorems with no row."""
+def notes(rows: list[dict], compared: list[str], divergences: str) -> tuple[str, set[str], list[str], list[str]]:
+    """The parts of the notes the table decides, the symbols left in them, the compared theorems
+    with no row, and those named in rows of different statuses."""
     unknown: set[str] = set()
     parts = []
     lines = []
     listed: set[str] = set()
-    # One line for each theorem. Where several rows name it, the row that names the fewest speaks for it.
+    # One line for each theorem. Where several rows name it, the row that names the fewest speaks
+    # for it, and of two that name as few, the one whose status is not `proved`: a line must never
+    # read as more than the table says.
     named = [[name for name in lean_names(row.get("lean")) if name in compared] for row in rows]
+    word = [(text(row.get("status")).lower().replace(":", " ").split() or [""])[0] for row in rows]
     owner = {}
+    statuses: dict[str, set[str]] = {}
     for index, names in enumerate(named):
         for name in names:
-            if name not in owner or len(names) < len(named[owner[name]]):
+            statuses.setdefault(name, set()).add(word[index])
+            best = owner.get(name)
+            if best is None or (len(names), word[index] == "proved") < (len(named[best]), word[best] == "proved"):
                 owner[name] = index
+    mixed = [f"{name} ({', '.join(sorted(statuses[name]))})" for name in compared if len(statuses.get(name, ())) > 1]
     for index, row in enumerate(rows):
         names = [name for name in named[index] if owner[name] == index]
         if not names:
@@ -152,7 +159,7 @@ def notes(rows: list[dict], compared: list[str], divergences: str) -> tuple[str,
         said = text(row.get("note")) or text(row.get("source"))
         # `proved` is what a reader assumes: any other status is said first, so that no line reads as more.
         lead = status[:1].upper() + status[1:].rstrip(".") + ". "
-        if status.lower() == "proved" or said.lower().startswith(status.lower().split(":")[0].split()[0]):
+        if not status or status.lower() == "proved" or said.lower().startswith(word[index]):
             lead = ""
         lines.append(f"- {', '.join(names)}: {plain(lead + said, unknown)}")
     missing = [name for name in compared if name not in listed]
@@ -167,7 +174,7 @@ def notes(rows: list[dict], compared: list[str], divergences: str) -> tuple[str,
         parts.append("Not included: " + "; ".join(left) + ".")
     if divergences:
         parts.append("Divergences: " + plain(divergences, unknown))
-    return "\n\n".join(parts), unknown, missing
+    return "\n\n".join(parts), unknown, missing, mixed
 
 
 def main() -> int:
@@ -206,8 +213,10 @@ def main() -> int:
         divergences = fidelity.get("divergences")
         if isinstance(divergences, list):
             divergences = " ".join(text(item) for item in divergences)
-        body, unknown, missing = notes(rows, compared, text(divergences))
+        body, unknown, missing, mixed = notes(rows, compared, text(divergences))
         print(body)
+        for name in mixed:
+            print(f"warning: {name} is named in rows of different statuses. Its line is from one of them: check it by hand.", file=sys.stderr)
         for name in missing:
             print(f"warning: {name} is in {args.comparator} and no row names it, so the notes do not list it.", file=sys.stderr)
         if unknown:

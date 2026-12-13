@@ -62,8 +62,11 @@ def names(xs):
 print("import Lean")
 print(f"import {mod}")
 print("open Lean Elab Command Meta")
-for ns in sorted({n.rsplit(".", 1)[0] for n in theorems + holes if "." in n}):
-    print(f"open {ns}")
+# Everything here lives in a namespace of its own, so that a name in the Challenge cannot clash with
+# a helper. The compared names' namespaces are opened inside the command, and only those that exist.
+print("namespace PalomarPrintStatements")
+spaces = sorted({n.rsplit(".", 1)[0] for n in theorems + holes if "." in n})
+print(f"def comparedNamespaces : List Name := {names(spaces)}")
 print(f"def challengeModule : Name := `{mod}")
 print(f"def comparedTheorems : List Name := {names(theorems)}")
 print(f"def definitionHoles : List Name := {names(holes)}")
@@ -142,7 +145,11 @@ def remarkOf (e : Expr) : Option String :=
       let zero := if isNonzeroNumeral args[5]! then "" else ", and n / 0 = 0"
       if args[0]!.isConstOf ``Nat then some s!"natural division rounds down{zero}"
       else if args[0]!.isConstOf ``Int then some s!"integer division rounds{zero}"
-      else if isNonzeroNumeral args[5]! then none
+      else if isNonzeroNumeral args[5]! then
+        -- A numeral other than 0 is not 0 in these types. In another it can be: `(2 : Fin 2)` is 0.
+        -- The type can be written as `(fun _ => ℝ) i`, as for a coordinate of a function space.
+        if [`Real, `Rat, `Complex, `NNReal, `ENNReal, `EReal, `NNRat].any (args[0]!.headBeta.isConstOf ·) then none
+        else some "division by a numeral that can be 0 in this type gives 0"
       else some "division by a term that can be 0 gives 0"
     else if n == ``HSub.hSub && args.size == 6 && args[0]!.isConstOf ``Nat then
       some "natural subtraction stops at 0"
@@ -171,6 +178,10 @@ def remarks (e : Expr) : MetaM (Array String) := do
   let env ← getEnv
   let some idx := env.getModuleIdx? challengeModule
     | throwError "module {challengeModule} not found"
+  -- Names are printed as from inside the compared theorems' namespaces.
+  for ns in comparedNamespaces do
+    if env.isNamespace ns then
+      modifyScope fun s => { s with openDecls := OpenDecl.simple ns [] :: s.openDecls }
   -- The module's constants come in no useful order: sort them by where the file declares them.
   let mut found : Array (Nat × Name) := #[]
   for n in env.header.moduleData[idx.toNat]!.constNames do
@@ -213,6 +224,8 @@ def remarks (e : Expr) : MetaM (Array String) := do
     unless printed.contains n do
       IO.println s!"MISSING {n}: comparator.json names it and {challengeModule} does not declare it"
   IO.println s!"-- {printed.size} declarations, {marked} marked operations."
+
+end PalomarPrintStatements
 LEAN
 } > "$tmpdir/print.lean"
 

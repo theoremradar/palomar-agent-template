@@ -116,12 +116,14 @@ def plain(value: str, unknown: set[str]) -> str:
     """
     def run_of(table, mark):
         def write(match):
-            run = "".join(table[c] for c in match.group(0))
+            run = "".join(table.get(c, c) for c in match.group(0))
             after = match.string[match.end():match.end() + 1]
             bare = re.fullmatch(r"[0-9]+|[a-z]", run) and not (after.isascii() and after.isalnum())
             return mark + (run if bare else f"({run})")
         return write
-    value = re.sub("[" + "".join(SUPERSCRIPT) + "]+", run_of(SUPERSCRIPT, "^"), value)
+    # A slash between two raised runs is inside the exponent: x⁻¹/² is x^(-1/2).
+    raised = "[" + "".join(SUPERSCRIPT) + "]+"
+    value = re.sub(raised + "(?:/" + raised + ")*", run_of(SUPERSCRIPT, "^"), value)
     value = re.sub("[" + "".join(SUBSCRIPT) + "]+", run_of(SUBSCRIPT, "_"), value)
     out = []
     word = False  # the last thing written was a spelled-out letter, such as "alpha"

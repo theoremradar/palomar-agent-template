@@ -104,7 +104,7 @@ lacks "a theorem whose rows agree is not reported" "warning: P.main"
   printf 'alignment:\n  namespace: "P"\n  statements:\n'
   row "arXiv:2601.12345v2, Lemma 5" "P.third" "Challenge" "proved" "For xⁿ⁺¹ ≤ y² and A ⊂ B ⊆ C, with a₁₂, b⁻¹, cⁿ and dᵢ₊₁."
   row "arXiv:2601.12345v2, Lemma 6" "P.main" "Challenge" "partial: finite sums only" "Partial sums are bounded, for ℓ ≠ l and n ∈ ℕ with N fixed."
-  row "arXiv:2601.12345v2, Lemma 7" "P.second" "Challenge" "conditional" "Conditional (on hC): 2×x = 6 and x²3 = 12."
+  row "arXiv:2601.12345v2, Lemma 7" "P.second" "Challenge" "conditional" "Conditional (on hC): 2×x = 6 and x²3 = 12, with s⁻¹/² and x²/y."
   row "arXiv:2601.12345v2, Lemma 8" "P.fourth" "Challenge" "partial: n ≤ 10 only" "Partial: forward direction only, with a⋆b ≠ a·b and ℓ ≠ ell."
   row "arXiv:2601.12345v2, Lemma 9" "P.δ" "Challenge" "proved" "A bound."
 } > "$work/only.yaml"
@@ -122,7 +122,8 @@ shows "two products that differ are written differently" "a star b != a*b"
 shows "a symbol whose plain form the text already has is reported" "ℓ (written ell)"
 shows "a declaration's name is kept exactly" "- P.δ: A bound."
 shows "and its character is reported" "kept as they are: δ"
-shows "a raised number is closed before a digit that follows it" "x^(2)3 = 12."
+shows "a raised number is closed before a digit that follows it" "x^(2)3 = 12,"
+shows "a slash between two raised runs stays in the exponent, and one after a single run does not" "with s^(-1/2) and x^2/y."
 
 # 5. A row with no status is a fault for check-alignment.py to report, not a crash here.
 {

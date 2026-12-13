@@ -14,6 +14,8 @@ set -euo pipefail
 #      convention and not the mathematics: natural subtraction and division,
 #      division by a term that can be 0, `Real.sqrt` of a negative number, the
 #      infimum of an empty set of reals, an index that is infinite, and so on.
+#      A definition from a library is not opened: a convention inside one is
+#      marked only if that definition is itself on the list.
 #
 # The list is an aid, not a check: an operation that is not on it can still be a
 # trap, and a listed one is harmless wherever a hypothesis rules the bad input
@@ -117,6 +119,7 @@ def conventions : List (Name × String) := [
   (`Subgroup.relIndex, "the relative index is 0 when it is infinite"),
   (`AddSubgroup.relIndex, "the relative index is 0 when it is infinite"),
   (`Module.finrank, "Module.finrank is 0 when there is no finite basis"),
+  (`ZLattice.covolume, "ZLattice.covolume is the real part of an extended real: 0 when the covolume is infinite"),
   (`deriv, "deriv is 0 where the function is not differentiable"),
   (`fderiv, "fderiv is 0 where the function is not differentiable"),
   (`tsum, "tsum is 0 when the series is not summable"),
@@ -124,7 +127,10 @@ def conventions : List (Name × String) := [
   (`Classical.choose, "Classical.choose names a witness and says nothing about which one"),
   (`Classical.epsilon, "Classical.epsilon is an arbitrary element when nothing satisfies the predicate")]
 
-def conditionalLattice : List Name := [`sInf, `sSup, `iInf, `iSup]
+/-- `sInf` and `sSup` are fields of their classes, so those are their names; `iInf` and `iSup` are
+definitions. Each with the name it is written by. -/
+def conditionalLattice : List (Name × String) :=
+  [(`InfSet.sInf, "sInf"), (`SupSet.sSup, "sSup"), (`iInf, "iInf"), (`iSup, "iSup")]
 
 /-- What to say about this application, if it is one of the listed operations. -/
 def remarkOf (e : Expr) : Option String :=
@@ -140,9 +146,10 @@ def remarkOf (e : Expr) : Option String :=
       else some "division by a term that can be 0 gives 0"
     else if n == ``HSub.hSub && args.size == 6 && args[0]!.isConstOf ``Nat then
       some "natural subtraction stops at 0"
-    else if conditionalLattice.contains n && args.size ≥ 1 &&
-        (args[0]!.isConstOf `Real || args[0]!.isConstOf ``Nat || args[0]!.isConstOf ``Int) then
-      some s!"{n} in this type is 0 for the empty set, and for a set with no bound on that side"
+    else if let some (_, written) := conditionalLattice.find? (·.1 == n) then
+      if args.size ≥ 1 && (args[0]!.isConstOf `Real || args[0]!.isConstOf ``Nat || args[0]!.isConstOf ``Int) then
+        some s!"{written} in this type is 0 for the empty set, and for a set with no bound on that side"
+      else none
     else if n == `ZMod && args.size == 1 && !isNonzeroNumeral args[0]! then
       some "ZMod 0 is the integers"
     else if (n == `Real.sqrt || n == `Real.log) && args.size == 1 && isPositiveLiteral args[0]! then

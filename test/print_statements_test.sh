@@ -52,6 +52,14 @@ module
 
 public section
 
+-- Mathlib's own name for `sInf`: a field of its class. This project has no Mathlib, so it is declared here.
+class InfSet (α : Type) where
+  sInf : (α → Prop) → α
+
+instance : InfSet Nat := ⟨fun _ => 0⟩
+
+instance : InfSet Bool := ⟨fun _ => false⟩
+
 namespace Toy
 
 structure Ev where
@@ -72,6 +80,10 @@ theorem main_result (n k : Nat) (i : Int) : (n - 1) / k ≤ n ∧ half n ≤ n �
 theorem second (n : Nat) : n + 2 = 2 + n := by
   sorry
 
+@[expose] def least (p : Nat → Prop) : Nat := InfSet.sInf p
+
+@[expose] def leastBool (p : Bool → Prop) : Bool := InfSet.sInf p
+
 end Toy
 EOF
 run
@@ -86,6 +98,9 @@ shows "an operation from the list is marked" "! Int.toNat is 0 for a negative in
 shows "a definition's body is printed and read" "! natural division rounds down: n / (2 : Nat)"
 lacks "division by a numeral other than 0 does not claim n / 0" "rounds down, and n / 0 = 0: n / (2 : Nat)"
 shows "a definition without @[expose] is printed with what an importer sees" "Toy.hidden"
+shows "an infimum is marked under the name its class gives it" "! sInf in this type is 0 for the empty set"
+block=$(printf '%s\n' "$out" | awk '/^== def Toy.leastBool/{f=1;next} f&&/^$/{exit} f')
+case "$block" in *"!"*) bad "an infimum in a type with no such convention has no mark" ;; *) ok "an infimum in a type with no such convention has no mark" ;; esac
 lacks "a generated helper is not listed" "_proof_"
 shows "the count is given" "declarations,"
 first=$(printf '%s\n' "$out" | grep -n '^== ' | grep -n 'Toy.half' | cut -d: -f1)

@@ -99,26 +99,54 @@ partial def isNonzeroNumeral (e : Expr) : Bool :=
     | .lit (.natVal n) => n != 0
     | _ => false
 
-/-- A numeral other than 0, or a quotient of two, as in `7 / 3`. -/
-def isPositiveLiteral (e : Expr) : Bool :=
-  let e := e.consumeMData
-  isNonzeroNumeral e ||
-    (e.isAppOfArity ``HDiv.hDiv 6 && isNonzeroNumeral (e.getArg! 4) && isNonzeroNumeral (e.getArg! 5))
-
-/-- Whether a term is built from the libraries' own declared instances: no local variable, nothing
-the Challenge declares, and no instance written out on the spot (a constructor or a function). A
-numeral is read as its number only then: `letI : OfNat ℚ 2 := ⟨0⟩` makes `2` zero. -/
+/-- Whether a term is built from the libraries alone: no local variable, and nothing the Challenge
+declares apart from proofs. A proof carries no value, and Lean files the proof that `2` is at least
+two under the Challenge's name. -/
 def isLibraryTerm (e : Expr) : MetaM Bool := do
   let e ← Core.betaReduce (← instantiateMVars e)
-  if e.hasFVar || e.hasLooseBVars || e.hasMVar || (e.find? (·.isLambda)).isSome then return false
+  if e.hasFVar || e.hasLooseBVars || e.hasMVar then return false
   let env ← getEnv
   let some idx := env.getModuleIdx? challengeModule | return false
   return e.getUsedConstants.all fun c =>
     match env.find? c with
-    | some (.ctorInfo _) => false
-    -- A proof carries no value: Lean files the proof that `2` is at least two under the Challenge's name.
     | some (.thmInfo _) => true
     | _ => env.getModuleIdxFor? c != some idx
+
+/-- Whether an instance is the one Lean finds for its class, and that one is the libraries' own. A
+numeral or an operation means what it reads as only then. `letI : OfNat ℚ 2 := ⟨0⟩` makes `2` zero,
+and so can an instance taken by `Classical.choice`: where the instance comes from does not say
+what it is, so it is compared with the one Lean finds. Anything unsure is not canonical. -/
+def isCanonicalInstance (inst : Expr) : MetaM Bool := do
+  let inst ← Core.betaReduce (← instantiateMVars inst)
+  unless ← isLibraryTerm inst do return false
+  try
+    let type ← Core.betaReduce (← instantiateMVars (← inferType inst))
+    let found ← instantiateMVars (← synthInstance type)
+    unless ← isLibraryTerm found do return false
+    withReducibleAndInstances (isDefEq inst found)
+  catch _ => return false
+
+/-- A numeral other than 0 that means its number: every instance in it is canonical. -/
+partial def isCanonicalNumeral (e : Expr) : MetaM Bool := do
+  let e := e.consumeMData
+  if e.isAppOfArity ``OfNat.ofNat 3 then
+    match (e.getArg! 1).consumeMData with
+    | .lit (.natVal n) => if n == 0 then return false else isCanonicalInstance (e.getArg! 2)
+    | _ => return false
+  else if e.isAppOfArity `Nat.cast 3 || e.isAppOfArity `Int.cast 3 then
+    if ← isCanonicalInstance (e.getArg! 1) then isCanonicalNumeral e.appArg! else return false
+  else match e with
+    | .lit (.natVal n) => return n != 0
+    | _ => return false
+
+/-- Such a numeral, or a quotient of two, as in `7 / 3`. -/
+def isCanonicalPositive (e : Expr) : MetaM Bool := do
+  let e := e.consumeMData
+  if ← isCanonicalNumeral e then return true
+  if e.isAppOfArity ``HDiv.hDiv 6 then
+    return (← isCanonicalInstance (e.getArg! 3)) && (← isCanonicalNumeral (e.getArg! 4))
+      && (← isCanonicalNumeral (e.getArg! 5))
+  return false
 
 /-- The type an operation is in, however the source wrote it: `(fun _ => ℕ) i` is `ℕ`. -/
 def typeOf (e : Expr) : MetaM Expr := do
@@ -164,8 +192,13 @@ def conventions : List (Name × String) := [
 
 /-- `sInf` and `sSup` are fields of their classes, so those are their names; `iInf` and `iSup` are
 definitions. Each with the name it is written by. -/
-def conditionalLattice : List (Name × String) :=
-  [(`InfSet.sInf, "sInf"), (`SupSet.sSup, "sSup"), (`iInf, "iInf"), (`iSup, "iSup")]
+def conditionalLattice : List (Name × String × Nat) :=
+  [(`InfSet.sInf, "sInf", 1), (`SupSet.sSup, "sSup", 1), (`iInf, "iInf", 2), (`iSup, "iSup", 2)]
+
+/-- What is said of an operation whose instance is not the libraries' own: what it computes is not
+known here, so nothing is claimed about it. -/
+def ownInstance (what : String) : String :=
+  s!"{what} with an instance that is not the libraries' own (a local one, a variable's, or one declared here): read what it computes"
 
 /-- What to say about this application, if it is one of the listed operations. -/
 def remarkOf (e : Expr) : MetaM (Option String) := do
@@ -176,8 +209,9 @@ def remarkOf (e : Expr) : MetaM (Option String) := do
     let t ← typeOf args[1]!
     if (← typeOf args[0]!) != t || (← typeOf args[2]!) != t then
       return some "division between different types: read its instance for what it computes, and for a zero divisor"
+    unless ← isCanonicalInstance args[3]! do return some (ownInstance "division")
     -- A numeral other than 0, meaning its number.
-    let numeral ← if isNonzeroNumeral args[5]! then isLibraryTerm args[5]! else pure false
+    let numeral ← isCanonicalNumeral args[5]!
     let zero := if numeral then "" else ", and n / 0 = 0"
     if t.isConstOf ``Nat then return some s!"natural division rounds down{zero}"
     if t.isConstOf ``Int then return some s!"integer division rounds{zero}"
@@ -191,24 +225,27 @@ def remarkOf (e : Expr) : MetaM (Option String) := do
       return some "division by a numeral that can be 0 in this type: find what the type gives for a zero divisor"
     return some "division by a term that can be 0: find what this type gives for a zero divisor"
   if n == `Inv.inv && args.size == 3 then
+    unless ← isCanonicalInstance args[1]! do return some (ownInstance "an inverse")
     let t ← typeOf args[0]!
     if t.isConstOf `ENNReal then
       return some "in the extended nonnegative reals the inverse of 0 is infinity, and the inverse of infinity is 0"
     if fieldLike.any (t.isConstOf ·) then return some "the inverse of 0 is 0"
     return some "an inverse: find what this type gives where there is none"
   if n == ``HSub.hSub && args.size == 6 then
-    return if (← typeOf args[0]!).isConstOf ``Nat then some "natural subtraction stops at 0" else none
-  if let some (_, written) := conditionalLattice.find? (·.1 == n) then
-    if args.size ≥ 1 then
+    unless (← typeOf args[0]!).isConstOf ``Nat do return none
+    return some (if ← isCanonicalInstance args[3]! then "natural subtraction stops at 0"
+      else ownInstance "subtraction on the naturals")
+  if let some (_, written, place) := conditionalLattice.find? (·.1 == n) then
+    if args.size > place then
       let t ← typeOf args[0]!
       if t.isConstOf `Real || t.isConstOf ``Nat || t.isConstOf ``Int then
+        unless ← isCanonicalInstance args[place]! do return some (ownInstance written)
         return some s!"{written} in this type is 0 for the empty set, and for a set with no bound on that side"
     return none
   if n == `ZMod && args.size == 1 then
-    let numeral ← if isNonzeroNumeral args[0]! then isLibraryTerm args[0]! else pure false
-    return if numeral then none else some "ZMod 0 is the integers"
-  if (n == `Real.sqrt || n == `Real.log) && args.size == 1 && isPositiveLiteral args[0]! then
-    if ← isLibraryTerm args[0]! then return none
+    return if ← isCanonicalNumeral args[0]! then none else some "ZMod 0 is the integers"
+  if (n == `Real.sqrt || n == `Real.log) && args.size == 1 then
+    if ← isCanonicalPositive args[0]! then return none
   return (conventions.find? (·.1 == n)).map (·.2)
 
 /-- The listed operations inside `e`, each once, with the subterm that uses it. -/
@@ -233,7 +270,9 @@ def remarks (e : Expr) : MetaM (Array String) := do
   -- The module's constants come in no useful order: sort them by where the file declares them.
   let mut found : Array (Nat × Name) := #[]
   for n in env.header.moduleData[idx.toNat]!.constNames do
-    if n.isInternalDetail then continue
+    -- A generated helper is left out. A name that only looks like one (`eq_1`) and that the file
+    -- declares is not: it has a place in the source of its own.
+    if n.isInternalDetail && (← findDeclarationRangesCore? n).isNone then continue
     let line := match ← findDeclarationRanges? n with
       | some r => r.range.pos.line
       | none => 1000000000
@@ -253,7 +292,8 @@ def remarks (e : Expr) : MetaM (Array String) := do
       | _ => ("", none)
     if kind == "" then continue
     printed := printed.push n
-    let compared := if comparedTheorems.contains n then "  (compared theorem)"
+    let compared := if comparedTheorems.contains n then
+        (if kind == "theorem" then "  (compared theorem)" else "  (in theorem_names, and not a theorem)")
       else if definitionHoles.contains n then "  (definition hole: only its type is compared)" else ""
     IO.println s!"== {kind} {n}{compared}"
     IO.println ((← liftTermElabM (ppExpr ci.type)).pretty 100)
@@ -271,6 +311,10 @@ def remarks (e : Expr) : MetaM (Array String) := do
   for n in comparedTheorems ++ definitionHoles do
     unless printed.contains n do
       IO.println s!"MISSING {n}: comparator.json names it and {challengeModule} does not declare it"
+  for n in comparedTheorems do
+    if printed.contains n then
+      unless (env.find? n) matches some (.thmInfo _) do
+        IO.println s!"NOT A THEOREM {n}: comparator.json names it under theorem_names and {challengeModule} declares it as something else"
   -- Only a compared theorem is checked against the Solution, so one that is left out is said.
   for n in printed do
     if let some (.thmInfo _) := env.find? n then
@@ -293,10 +337,17 @@ the mathematics, with the term that uses it. For each one, find the hypothesis t
 bad input out, or say what the statement means on that input. The list is an aid, not a check:
 it knows a fixed set of operations, and one that is not on it can still be a trap.
 
-At the end, "MISSING" names a theorem of comparator.json that the module does not declare, and
-"NOT COMPARED" a theorem the module states that comparator.json does not name.
+At the end, "MISSING" names a theorem of comparator.json that the module does not declare,
+"NOT A THEOREM" one that it declares as something else, and "NOT COMPARED" a theorem the module
+states that comparator.json does not name.
 
 EOF
+
+if [ "$challenge_mod" != "Challenge" ]; then
+  echo "OTHER MODULE: comparator.json's challenge_module is $challenge_mod. The audit pin is of Challenge.lean,"
+  echo "so what is printed here is not the file that is pinned."
+  echo
+fi
 
 if ! lake env lean --stdin < "$tmpdir/print.lean" > "$tmpdir/out.txt" 2>&1; then
   cat "$tmpdir/out.txt" >&2

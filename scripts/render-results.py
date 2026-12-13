@@ -20,7 +20,9 @@ says that its table is not managed.
 Stage 5. Under the first there is one line for each row that names a compared theorem, with every
 compared theorem the row names: a row's note is about all of them, and a theorem named in two
 rows is in two lines. The first paragraph and `Related:` are yours to write. It turns the symbols
-it knows into plain characters and names on standard error any it does not know.
+it knows into plain characters. On standard error it names any it does not know, any whose plain
+form the text already uses for something else, and any row that also names a declaration that
+is not compared.
 
 It reads the files and writes nothing but README.md under `--write`. Exit 0 when done, 1 when
 `--check` finds a difference or a file cannot be used, 2 for a table that still holds the
@@ -40,9 +42,9 @@ END = "<!-- results-table:end -->"
 # Symbols the notes may not carry (Stage 5: plain characters only), with what to write instead.
 PLAIN = {
     "≥": ">=", "≤": "<=", "≠": "!=", "→": "->", "←": "<-", "↔": "<->", "⟹": "=>", "⇒": "=>",
-    "×": "*", "·": "*", "∈": " in ", "∉": " not in ", "⊆": " subseteq ", "⊂": " subset ",
+    "×": " times ", "·": "*", "∈": " in ", "∉": " not in ", "⊆": " subseteq ", "⊂": " subset ",
     "∀": "for all ", "∃": "there exists ", "∞": "infinity", "√": "sqrt ", "≈": "~", "∑": "sum ",
-    "±": "+/-", "‖": "||", "∝": " proportional to ", "≃": " simeq ", "≅": " cong ", "⋆": "*", "∘": " circ ",
+    "±": "+/-", "‖": "||", "∝": " proportional to ", "≃": " simeq ", "≅": " cong ", "⋆": " star ", "∘": " circ ",
     "∏": "prod ", "∩": " intersect ", "∪": " union ", "⌊": "floor(", "⌋": ")", "⌈": "ceil(", "⌉": ")",
     # Doubled, as they are often typed: a text with the reals and a radius R must keep them apart.
     "ℝ": "RR", "ℕ": "NN", "ℤ": "ZZ", "ℚ": "QQ", "ℂ": "CC", "ℓ": "ell",
@@ -52,6 +54,10 @@ PLAIN = {
     "Σ": "Sigma", "Φ": "Phi", "Ω": "Omega",
     "–": "-", "—": " - ", "−": "-", "‘": "'", "’": "'", "“": '"', "”": '"', "…": "...", " ": " ",
 }
+# Symbols whose plain form is a name or a sign that a text may already use for something else: a
+# letter, or a product. The others are written as words or signs that mean the same wherever they
+# stand (`in`, `>=`, `sqrt`), so a text that has both forms says nothing twice.
+NAMES = set("ℝℕℤℚℂℓαβγδεθλμπρστφχψωΓΔΛΣΦΩ·×⋆∘")
 SUPERSCRIPT = dict(zip("⁰¹²³⁴⁵⁶⁷⁸⁹ⁿ⁺⁻", "0123456789n+-"))
 SUBSCRIPT = dict(zip("₀₁₂₃₄₅₆₇₈₉₊₋ᵢⱼₖₘₙ", "0123456789+-ijkmn"))
 
@@ -138,10 +144,30 @@ def plain(value: str, unknown: set[str]) -> str:
     return re.sub(r" {2,}", " ", "".join(out)).replace("sqrt (", "sqrt(").replace("( ", "(").strip()
 
 
-def notes(rows: list[dict], compared: list[str], divergences: str) -> tuple[str, set[str], list[str], list[str]]:
+def clashes(raw: str) -> list[str]:
+    """Symbols of `raw` whose plain form is already in `raw` as something else: `ℓ` beside `ell`,
+    `·` beside `*`. Written out, the two can no longer be told apart."""
+    found = []
+    for char, new in PLAIN.items():
+        token = new.strip()
+        if char not in NAMES or char not in raw or not token:
+            continue
+        if token.isalnum():
+            there = re.search(r"(?<![A-Za-z0-9])" + re.escape(token) + r"(?![A-Za-z0-9])", raw)
+        else:
+            there = token in raw
+        if there:
+            found.append(f"{char} (written {token})")
+    return found
+
+
+def notes(rows: list[dict], compared: list[str], divergences: str) -> tuple[str, set[str], list[str], list[str], list[str], list[str]]:
     """The parts of the notes the table decides, the symbols left in them, the compared theorems
-    with no row, and those named in rows of different statuses."""
+    with no row, those named in rows of different statuses, the rows that also name a declaration
+    that is not compared, and the symbols whose plain form the text already uses."""
     unknown: set[str] = set()
+    raw: list[str] = []
+    shared: list[str] = []
     parts = []
     lines = []
     listed: set[str] = set()
@@ -166,10 +192,20 @@ def notes(rows: list[dict], compared: list[str], divergences: str) -> tuple[str,
         # more. It is left out only where the note opens with it as a label ("Conditional: ...",
         # "Partial (finite sums)."): "Partial sums are bounded" is a sentence and not a label.
         lead = status[:1].upper() + status[1:].rstrip(".") + ". "
-        labelled = word[index] and re.match(re.escape(word[index]) + r"\s*[:.(]", said.lower())
+        # The whole status, qualification included: "Partial: forward only." does not say
+        # "partial: n <= 10 only".
+        whole = status.lower().rstrip(".")
+        labelled = said.lower().startswith(whole) and re.match(r"\s*[:.(]|$", said[len(whole):])
         if not status or status.lower() == "proved" or labelled:
             lead = ""
-        lines.append(f"- {', '.join(names)}: {plain(lead + said, unknown)}")
+        # A note about several declarations is not given to some of them as if it were theirs.
+        others = [name for name in lean_names(row.get("lean")) if name not in compared]
+        also = ""
+        if others:
+            also = f" (the row also names {', '.join(others)}, not compared)"
+            shared.append(f"{', '.join(names)} (with {', '.join(others)})")
+        raw.append(lead + said)
+        lines.append(f"- {', '.join(names)}{also}: {plain(lead + said, unknown)}")
     missing = [name for name in compared if name not in listed]
     if lines:
         parts.append(f"Compared theorems ({len(compared)}):\n" + "\n".join(lines))
@@ -177,12 +213,18 @@ def notes(rows: list[dict], compared: list[str], divergences: str) -> tuple[str,
     for row in rows:
         if text(row.get("status")).lower().startswith("not formalized"):
             why = text(row.get("note"))
+            raw.append(text(row.get("source")) + " " + why)
             left.append(plain(text(row.get("source")) + (f" ({why.rstrip('.')})" if why else ""), unknown))
     if left:
         parts.append("Not included: " + "; ".join(left) + ".")
     if divergences:
+        raw.append(divergences)
         parts.append("Divergences: " + plain(divergences, unknown))
-    return "\n\n".join(parts), unknown, missing, mixed
+    body = "\n\n".join(parts)
+    # Whatever is left that is not a plain character, a declaration's name included: a name is
+    # kept exactly, since it has to match the declaration.
+    unknown.update(char for char in body if ord(char) > 126)
+    return body, unknown, missing, mixed, shared, clashes(" ".join(raw))
 
 
 def main() -> int:
@@ -221,15 +263,22 @@ def main() -> int:
         divergences = fidelity.get("divergences")
         if isinstance(divergences, list):
             divergences = " ".join(text(item) for item in divergences)
-        body, unknown, missing, mixed = notes(rows, compared, text(divergences))
+        body, unknown, missing, mixed, shared, clashing = notes(rows, compared, text(divergences))
         print(body)
+        for names in shared:
+            print(f"warning: the row of {names} names a declaration that is not compared. Its note is about all of them: say by hand what holds of the compared ones.", file=sys.stderr)
+        if clashing:
+            print(
+                "warning: written out, these meet something the text already has under the same spelling: " + "; ".join(clashing) + ". Tell them apart by hand.",
+                file=sys.stderr,
+            )
         for name in mixed:
             print(f"warning: {name} is named in rows of different statuses. Each row has its line: check that no line reads as more than the others allow.", file=sys.stderr)
         for name in missing:
             print(f"warning: {name} is in {args.comparator} and no row names it, so the notes do not list it.", file=sys.stderr)
         if unknown:
             print(
-                "warning: not plain characters, kept as they are: " + " ".join(sorted(unknown)) + ". Write them out before pasting.",
+                "warning: not plain characters, kept as they are: " + " ".join(sorted(unknown)) + ". Write them out before pasting, except in a declaration's name, which has to stay as it is.",
                 file=sys.stderr,
             )
         return 0

@@ -31,6 +31,32 @@ defaultTargets = ["Challenge"]
 
 [[lean_lib]]
 name = "Challenge"
+
+[[lean_lib]]
+name = "Lib"
+EOF
+# A stand-in for Mathlib, with its names: the printer treats what the Challenge itself declares
+# differently from what a library does.
+cat > "$p/Lib.lean" <<'EOF'
+module
+
+public section
+
+-- Mathlib's own name for `sInf`: a field of its class.
+class InfSet (α : Type) where
+  sInf : (α → Prop) → α
+
+instance : InfSet Nat := ⟨fun _ => 0⟩
+
+instance : InfSet Bool := ⟨fun _ => false⟩
+
+-- Mathlib's name for the extended nonnegative reals, where 1 / 0 is infinity and not 0.
+structure ENNReal where
+  v : Nat
+
+instance : HDiv ENNReal ENNReal ENNReal := ⟨fun a _ => a⟩
+
+instance : Inv ENNReal := ⟨fun a => a⟩
 EOF
 comparator() {
   cat > "$p/comparator.json" <<EOF
@@ -50,29 +76,15 @@ comparator '"Toy.main_result", "Toy.second", "Toy.«a.b»"'
 cat > "$p/Challenge.lean" <<'EOF'
 module
 
+public import Lib
+
 public section
-
--- Mathlib's own name for `sInf`: a field of its class. This project has no Mathlib, so it is declared here.
-class InfSet (α : Type) where
-  sInf : (α → Prop) → α
-
-instance : InfSet Nat := ⟨fun _ => 0⟩
-
-instance : InfSet Bool := ⟨fun _ => false⟩
 
 -- A division between two types, whose zero divisor is not the numerator's type's business.
 structure Q where
   n : Nat
 
 instance : HDiv Q (Fin 2) Q := ⟨fun a b => ⟨a.n / b.val⟩⟩
-
--- Mathlib's name for the extended nonnegative reals, where 1 / 0 is infinity and not 0.
-structure ENNReal where
-  v : Nat
-
-instance : HDiv ENNReal ENNReal ENNReal := ⟨fun a _ => a⟩
-
-instance : Inv ENNReal := ⟨fun a => a⟩
 
 -- The printer's helpers live in a namespace of this name unless the Challenge uses it.
 def PalomarPrintStatements.remarks : Nat := 2
@@ -112,9 +124,23 @@ def conventions : Nat := 1
 
 @[expose] def eInv (x : ENNReal) : ENNReal := x⁻¹
 
+-- An instance that is taken, not written: nothing in the term says it is not the library's.
+theorem someTwo : Nonempty (OfNat Nat 2) := ⟨⟨0⟩⟩
+
+@[expose] noncomputable def chosenTwo (k : Nat) : Nat :=
+  k / @OfNat.ofNat Nat (nat_lit 2) (Classical.choice someTwo)
+
+-- A division of its own, under the usual sign.
+@[expose] def ownDiv (x : Nat) : Nat := letI : HDiv Nat Nat Nat := ⟨fun a _ => a⟩; x / 0
+
+def answer : Nat := 42
+
 theorem «a.b» : True := trivial
 
 theorem dummy : True := trivial
+
+-- A name that reads as one of Lean's generated ones.
+theorem eq_1 : True := trivial
 
 theorem main_result (n k : Nat) (i : Int) : (n - 1) / k ≤ n ∧ half n ≤ n ∧ i.toNat = i.toNat := by
   sorry
@@ -148,6 +174,13 @@ block=$(printf '%s\n' "$out" | awk '/^== def Toy.betaDiv/{f=1;next} f&&/^$/{exit
 case "$block" in *"! natural division rounds down: "*) ok "and so is its division" ;; *) bad "and so is its division (block: $block)" ;; esac
 block=$(printf '%s\n' "$out" | awk '/^== def Toy.localTwo/{f=1;next} f&&/^$/{exit} f')
 case "$block" in *"rounds down, and n / 0 = 0"*) ok "a numeral with a local instance is not taken as its number" ;; *) bad "a numeral with a local instance is not taken as its number (block: $block)" ;; esac
+block=$(printf '%s\n' "$out" | awk '/^== def Toy.chosenTwo/{f=1;next} f&&/^$/{exit} f')
+case "$block" in *"rounds down, and n / 0 = 0"*) ok "nor is one whose instance is taken by choice" ;; *) bad "nor is one whose instance is taken by choice (block: $block)" ;; esac
+block=$(printf '%s\n' "$out" | awk '/^== def Toy.ownDiv/{f=1;next} f&&/^$/{exit} f')
+case "$block" in *"! division with an instance that is not the libraries' own"*) ok "a division with an instance of its own is marked as one" ;; *) bad "a division with an instance of its own is marked as one (block: $block)" ;; esac
+case "$block" in *"rounds down"*) bad "and is not said to round down" ;; *) ok "and is not said to round down" ;; esac
+shows "a theorem whose name reads as a generated one is still listed" "NOT COMPARED Toy.eq_1"
+lacks "a generated helper is not listed as left out" "NOT COMPARED Toy.dbl"
 shows "a name with a dot inside one part is printed" "== theorem Toy.«a.b»  (compared theorem)"
 shows "a theorem the comparator does not name is said" "NOT COMPARED Toy.dummy"
 lacks "a compared theorem is not listed as left out" "NOT COMPARED Toy.second"
@@ -165,11 +198,13 @@ block=$(printf '%s\n' "$out" | awk '/^== theorem Toy.second/{f=1;next} f&&/^$/{e
 case "$block" in *"!"*) bad "a statement with none of the listed operations has no mark" ;; *) ok "a statement with none of the listed operations has no mark" ;; esac
 
 # 2. A name in comparator.json that the Challenge does not declare is reported, not skipped.
-comparator '"Toy.main_result", "Toy.absent", "Absent.thm"'
+comparator '"Toy.main_result", "Toy.absent", "Absent.thm", "Toy.answer"'
 run
 expect "a missing compared theorem does not stop the printing" "$status" "0"
 shows "a missing compared theorem is named" "MISSING Toy.absent"
 shows "and so is one whose namespace does not exist" "MISSING Absent.thm"
+shows "a definition named as a compared theorem is said" "NOT A THEOREM Toy.answer"
+shows "and is not labelled as one" "== def Toy.answer  (in theorem_names, and not a theorem)"
 shows "a definition named like one of the printer's helpers is printed" "== def Toy.remarks"
 
 # 3. A Challenge that does not build is an error, with Lean's message.

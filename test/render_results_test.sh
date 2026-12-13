@@ -94,7 +94,8 @@ shows "the divergences are one line in plain characters" "Divergences: The domai
 shows "a compared theorem with no row is reported" "warning: P.fourth is in comparator.json and no row names it"
 shows "a symbol it does not know is named" "kept as they are: ∮"
 shows "a theorem named in rows of different statuses has a line from each: the conditional one" "- P.fifth: Conditional. The hypothesis hC assumes a cited theorem."
-shows "and the proved one, without the name the comparator does not have" "- P.fifth: For x^(n+1) <= y^2"
+shows "and the proved one, which says that its row names more" "- P.fifth (the row also names P.aux, not compared): For x^(n+1) <= y^2"
+shows "a row that also names a declaration that is not compared is reported" "warning: the row of P.fifth (with P.aux) names a declaration that is not compared"
 shows "and the theorem is reported for a check by hand" "warning: P.fifth (conditional, proved) is named in rows of different statuses"
 lacks "a theorem whose rows agree is not reported" "warning: P.main"
 
@@ -104,15 +105,23 @@ lacks "a theorem whose rows agree is not reported" "warning: P.main"
   row "arXiv:2601.12345v2, Lemma 5" "P.third" "Challenge" "proved" "For xⁿ⁺¹ ≤ y² and A ⊂ B ⊆ C, with a₁₂, b⁻¹, cⁿ and dᵢ₊₁."
   row "arXiv:2601.12345v2, Lemma 6" "P.main" "Challenge" "partial: finite sums only" "Partial sums are bounded, for ℓ ≠ l and n ∈ ℕ with N fixed."
   row "arXiv:2601.12345v2, Lemma 7" "P.second" "Challenge" "conditional" "Conditional (on hC): 2×x = 6 and x²3 = 12."
+  row "arXiv:2601.12345v2, Lemma 8" "P.fourth" "Challenge" "partial: n ≤ 10 only" "Partial: forward direction only, with a⋆b ≠ a·b and ℓ ≠ ell."
+  row "arXiv:2601.12345v2, Lemma 9" "P.δ" "Challenge" "proved" "A bound."
 } > "$work/only.yaml"
-run --notes --metadata only.yaml
+printf '{"theorem_names": ["P.main", "P.second", "P.third", "P.fourth", "P.fifth", "P.δ"]}\n' > "$work/greek.json"
+run --notes --metadata only.yaml --comparator greek.json
 expect "the notes are printed: exit 0" "$code" 0
 shows "a raised sum is bracketed, a raised number is not" "x^(n+1) <= y^2"
 shows "strict and weak inclusion are written differently" "A subset B subseteq C"
 shows "a lowered number, a raised negative, a raised letter, a lowered sum" "a_12, b^(-1), c^n and d_(i+1)."
 shows "a status is not dropped because the note's first word is the same" "- P.main: Partial: finite sums only. Partial sums are bounded"
 shows "two letters that differ stay two, and so do the naturals and a letter N" "for ell != l and n in NN with N fixed."
-shows "a note that opens with the status as a label is not given it twice" "- P.second: Conditional (on hC): 2*x = 6"
+shows "a note that opens with the status as a label is not given it twice" "- P.second: Conditional (on hC): 2 times x = 6"
+shows "a label with another qualification does not stand for the status" "- P.fourth: Partial: n <= 10 only. Partial: forward direction only"
+shows "two products that differ are written differently" "a star b != a*b"
+shows "a symbol whose plain form the text already has is reported" "ℓ (written ell)"
+shows "a declaration's name is kept exactly" "- P.δ: A bound."
+shows "and its character is reported" "kept as they are: δ"
 shows "a raised number is closed before a digit that follows it" "x^(2)3 = 12."
 
 # 5. A row with no status is a fault for check-alignment.py to report, not a crash here.

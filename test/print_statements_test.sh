@@ -33,11 +33,14 @@ defaultTargets = ["Challenge"]
 name = "Challenge"
 
 [[lean_lib]]
-name = "Lib"
+name = "Mathlib"
+
+[[lean_lib]]
+name = "Other"
 EOF
-# A stand-in for Mathlib, with its names: the printer treats what the Challenge itself declares
-# differently from what a library does.
-cat > "$p/Lib.lean" <<'EOF'
+# A stand-in for Mathlib, with its names and under its name: the printer says what a name means
+# only where Lean's libraries or Mathlib declare it.
+cat > "$p/Mathlib.lean" <<'EOF'
 module
 
 public section
@@ -76,7 +79,7 @@ comparator '"Toy.main_result", "Toy.second", "Toy.«a.b»"'
 cat > "$p/Challenge.lean" <<'EOF'
 module
 
-public import Lib
+public import Mathlib
 
 public section
 
@@ -235,6 +238,53 @@ run
 expect "a Challenge with namespaces Meta and Elab of its own is printed" "$status" "0"
 shows "and its theorems are read" "== theorem Meta.main  (compared theorem)"
 shows "with the operations inside its definitions" "! natural subtraction stops at 0: n - (1 : Nat)"
+
+# 5. A module that is not a library's can declare a library's names with a meaning of its own.
+# Nothing is then said about what they compute.
+cat > "$p/Other.lean" <<'EOF'
+module
+
+public section
+
+class InfSet (α : Type) where
+  sInf : (α → Prop) → α
+
+instance : InfSet Nat := ⟨fun _ => 7⟩
+
+structure ENNReal where
+  v : Nat
+
+instance : HDiv ENNReal ENNReal ENNReal := ⟨fun a _ => a⟩
+
+instance : Inv ENNReal := ⟨fun a => a⟩
+
+def Real.sqrt (n : Nat) : Nat := n
+EOF
+comparator '"Toy.main_result"'
+cat > "$p/Challenge.lean" <<'EOF'
+module
+
+public import Other
+
+public section
+
+namespace Toy
+@[expose] def eDiv (x y : ENNReal) : ENNReal := x / y
+@[expose] def eInv (x : ENNReal) : ENNReal := x⁻¹
+@[expose] def least (p : Nat → Prop) : Nat := InfSet.sInf p
+@[expose] def root (n : Nat) : Nat := Real.sqrt n
+theorem main_result : (1 : Nat) = 1 := rfl
+end Toy
+EOF
+run
+expect "a Challenge that imports such a module is printed" "$status" "0"
+lacks "its ENNReal is not given Mathlib's conventions" "extended nonnegative reals"
+shows "its division is said to be another module's" "! division with an instance that is not the libraries' own"
+shows "and its inverse" "! an inverse with an instance that is not the libraries' own"
+lacks "its sInf is not said to be 0 on the empty set" "is 0 for the empty set"
+shows "its sInf is named as declared outside the libraries" "! InfSet.sInf is declared outside Lean's libraries and Mathlib here"
+lacks "its Real.sqrt is not given Mathlib's convention" "Real.sqrt is 0 for a negative argument"
+shows "and is named the same way" "! Real.sqrt is declared outside Lean's libraries and Mathlib here"
 
 echo
 if [ "$failures" -eq 0 ]; then

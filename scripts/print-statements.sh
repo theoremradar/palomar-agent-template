@@ -20,7 +20,7 @@ set -euo pipefail
 # The list is an aid, not a check: an operation that is not on it can still be a
 # trap, and a listed one is harmless wherever a hypothesis rules the bad input
 # out. This script never fails a statement. It exits 0 when it could print, and 1
-# when Lean could not read the Challenge.
+# when it could not run: `comparator.json` is missing, or Lean could not read the Challenge.
 #
 # Usage: ./scripts/print-statements.sh > .swarm/statements-elaborated.txt
 
@@ -100,6 +100,25 @@ partial def isNonzeroNumeral (e : Expr) : Bool :=
     | .lit (.natVal n) => n != 0
     | _ => false
 
+/-- The libraries whose names this file knows the meaning of. A module of the project, or of
+another package, can declare `ENNReal` or `Real.sqrt` with a meaning of its own: where a name
+comes from says whether what is written here about it is true. -/
+def libraryRoots : List Name := [`Init, `Std, `Lean, `Batteries, `Mathlib]
+
+/-- Whether a constant is declared in a module of those libraries. -/
+def declaredInLibraries (env : Environment) (c : Name) : Bool :=
+  match env.getModuleIdxFor? c with
+  | some idx => libraryRoots.contains (env.header.moduleNames[idx.toNat]!).getRoot
+  | none => false
+
+/-- Whether a type is the libraries' type of that name. -/
+def isLibraryType (t : Expr) (name : Name) : MetaM Bool :=
+  return t.isConstOf name && declaredInLibraries (← getEnv) name
+
+/-- What is said of a listed name that another module declares: nothing about its value. -/
+def otherModule (n : Name) : String :=
+  s!"{n} is declared outside Lean's libraries and Mathlib here: read what it computes"
+
 /-- Whether a term is built from the libraries alone: no local variable, and nothing the Challenge
 declares apart from proofs. A proof carries no value, and Lean files the proof that `2` is at least
 two under the Challenge's name. -/
@@ -107,11 +126,10 @@ def isLibraryTerm (e : Expr) : MetaM Bool := do
   let e ← Core.betaReduce (← instantiateMVars e)
   if e.hasFVar || e.hasLooseBVars || e.hasMVar then return false
   let env ← getEnv
-  let some idx := env.getModuleIdx? challengeModule | return false
   return e.getUsedConstants.all fun c =>
     match env.find? c with
     | some (.thmInfo _) => true
-    | _ => env.getModuleIdxFor? c != some idx
+    | _ => declaredInLibraries env c
 
 /-- Whether an instance is the one Lean finds for its class, and that one is the libraries' own. A
 numeral or an operation means what it reads as only then. `letI : OfNat ℚ 2 := ⟨0⟩` makes `2` zero,
@@ -199,7 +217,7 @@ def conditionalLattice : List (Name × String × Nat) :=
 /-- What is said of an operation whose instance is not the libraries' own: what it computes is not
 known here, so nothing is claimed about it. -/
 def ownInstance (what : String) : String :=
-  s!"{what} with an instance that is not the libraries' own (a local one, a variable's, or one declared here): read what it computes"
+  s!"{what} with an instance that is not the libraries' own (a local one, a variable's, one declared here or in a module outside them): read what it computes"
 
 /-- What to say about this application, if it is one of the listed operations. -/
 def remarkOf (e : Expr) : MetaM (Option String) := do
@@ -216,10 +234,10 @@ def remarkOf (e : Expr) : MetaM (Option String) := do
     let zero := if numeral then "" else ", and n / 0 = 0"
     if t.isConstOf ``Nat then return some s!"natural division rounds down{zero}"
     if t.isConstOf ``Int then return some s!"integer division rounds{zero}"
-    if t.isConstOf `ENNReal then
+    if ← isLibraryType t `ENNReal then
       return if numeral then none
         else some "in the extended nonnegative reals a / 0 is infinity for a ≠ 0, and 0 / 0 and a / infinity are 0"
-    if fieldLike.any (t.isConstOf ·) then
+    if ← fieldLike.anyM (isLibraryType t ·) then
       return if numeral then none else some "division by a term that can be 0 gives 0"
     -- Any other type: a numeral can be 0 there (`(2 : Fin 2)`), and what a zero divisor gives is the type's own.
     if isNonzeroNumeral args[5]! then
@@ -228,18 +246,21 @@ def remarkOf (e : Expr) : MetaM (Option String) := do
   if n == `Inv.inv && args.size == 3 then
     unless ← isCanonicalInstance args[1]! do return some (ownInstance "an inverse")
     let t ← typeOf args[0]!
-    if t.isConstOf `ENNReal then
+    if ← isLibraryType t `ENNReal then
       return some "in the extended nonnegative reals the inverse of 0 is infinity, and the inverse of infinity is 0"
-    if fieldLike.any (t.isConstOf ·) then return some "the inverse of 0 is 0"
+    if ← fieldLike.anyM (isLibraryType t ·) then return some "the inverse of 0 is 0"
     return some "an inverse: find what this type gives where there is none"
   if n == ``HSub.hSub && args.size == 6 then
     unless (← typeOf args[0]!).isConstOf ``Nat do return none
     return some (if ← isCanonicalInstance args[3]! then "natural subtraction stops at 0"
       else ownInstance "subtraction on the naturals")
+  -- From here on a name stands for what the libraries mean by it.
+  let listed := n == `ZMod || conventions.any (·.1 == n) || conditionalLattice.any (·.1 == n)
+  if listed && !declaredInLibraries (← getEnv) n then return some (otherModule n)
   if let some (_, written, place) := conditionalLattice.find? (·.1 == n) then
     if args.size > place then
       let t ← typeOf args[0]!
-      if t.isConstOf `Real || t.isConstOf ``Nat || t.isConstOf ``Int then
+      if (← isLibraryType t `Real) || t.isConstOf ``Nat || t.isConstOf ``Int then
         unless ← isCanonicalInstance args[place]! do return some (ownInstance written)
         return some s!"{written} in this type is 0 for the empty set, and for a set with no bound on that side"
     return none

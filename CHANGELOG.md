@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.20.1 — 2026-12-14
+
+From one project made from the template. It passed `./scripts/check-statements.sh` and then failed Comparator with "Const does not match between challenge and target" on a `_proof_8` helper of a restated definition. A proof field of that definition took a hypothesis apart with `let ⟨a, ha⟩ := h` inside `by`. Lean compiles that into a matcher private to the module, so the helper has the same type and another proof term in `Challenge.lean` and in `<Name>/Defs.lean`. The check printed theorems by type only, so it could not see the difference.
+
+A first repair printed those proofs as well and compared the text. A review of it found three ways in which the printed term is not the term. A constant that only such a proof uses was never compared. Two different proofs print alike once both pass the printer's limit. And two equal proofs print differently when a bound variable has another name. So the check no longer decides anything on printed text.
+
+Fixed:
+- **`check-statements.sh` gives Comparator's own answer about the statements.** It exports both modules with the toolchain's `leanexport`, from the theorems, permitted axioms and definitions named in `comparator.json`, reads those names as `lake comparator` reads them, and calls `Lake.Check.compareAt` on the two exports: the exporter and the function `lake comparator` uses. Once both exports and the names are there, that call alone decides whether the two match. Where the check cannot get that far, it stops with an error, which is no verdict on the statements. So it follows the proof inside a restated definition to whatever that proof uses, compares the exported terms and not their printed forms, and does not count the names of bound variables. It leaves out the rest of `lake comparator`: the sandbox, the check of the Solution's axioms, the kernels, and the kernel's built-in constants. A PASS says that the statements match, not that the proof is accepted.
+- **When the two differ it says where**, after the verdict, and none of this changes it. Comparator's message comes first. Then the constants Comparator reaches from those names that differ in the two exports, each with the part that differs: type, value, proof term, or something else such as reducibility. Then any name private to the Challenge module that one of them refers to, with what to write instead: `obtain`, `rcases`, `cases` or `Exists.elim` for a `match_N`, and `@[expose]` for anything else. Last a diff of their printed forms, marked as a guide, which says so when the two print alike. The list is made from the exports alone. The printed forms are the one part for which Lean reads a file of the script's with the project's modules imported, so a notation of the project's can stop it: the script then says that they could not be made, and the verdict stands.
+- **A name `comparator.json` gives that a module does not declare** is reported as that, with the name and the module.
+- **A rule for the case that started this** (`.claude/rules/lean.md`): no pattern-matching syntax in a proof inside a restated definition.
+
+Changed:
+- **The check takes longer.** The exports hold every library constant the statements reach. On a project that uses Mathlib it runs for minutes where it ran for seconds, and needs some hundreds of megabytes of temporary space, which it frees.
+- **It needs the parts of the toolchain that `lake comparator` is made of:** `leanexport`, `Lake.Check.Compare` and `LeanExport.Parse`. Where one is missing it stops with an error. It never passes without the comparison.
+
+Unchanged:
+- What Comparator accepts, and the need to run it: this is its statement comparison only, made runnable where its sandbox is not.
+- The comparison of the theorems named in `theorem_names` and of the definitions named in `definition_names`: by type, as Comparator has it.
+- CI. `ci.yml` runs the script where it did, and no workflow is changed. `test/check_statements_test.sh` runs Lean on a small project without Mathlib, so it is not among the script tests `ci.yml` runs.
+- A repository made from an earlier version. `./scripts/update-guidance.sh` brings the rule and not the script, and lists `scripts/check-statements.sh` as differing: copy it from the template by hand to have the check. The rule says what an earlier copy does.
+
+This changes no protected section. `./scripts/update-guidance.sh` still stops for the owner, with exit 3, where a guidance file it would replace has local edits.
+
 ## 0.20.0 — 2026-12-13
 
 From one formalization of fifteen theorems. Its statements passed three rounds of audit. Afterwards a reader found that the README said "non-vacuity is proved" where the sanity theorem instantiates the hypotheses at two lattices and a cited theorem stays a hypothesis, and gave a bound in the paper's words where the Lean statement uses a narrower condition. No audit round had been asked to read those sentences against the declarations, and the README did not exist when the audit ran. The statements themselves were right. This release makes the descriptions something that is checked, says each of them once, and gives the auditor what the source does not show.

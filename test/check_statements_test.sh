@@ -4,7 +4,7 @@ set -uo pipefail
 # Tests for scripts/check-statements.sh, on a throwaway Lake project that needs no Mathlib.
 # Unlike the other script tests this one runs Lean itself: it needs `lake`, and the
 # toolchain named in lean-toolchain, with its `leanexport` and `Lake.Check.Compare`. Each case
-# builds three small modules. The script's verdict is `Lake.Check.compareAt` on the two exports,
+# builds two or three small modules. The script's verdict is `Lake.Check.compareAt` on the two exports,
 # so each case here says what Comparator's statement comparison answers for that pair of files.
 # Usage: test/check_statements_test.sh
 
@@ -208,6 +208,62 @@ run
 expect "a named theorem that the Solution lacks exits 1" "$code" 1
 shows "it says which name and which module" "comparator.json names main_result, and Solution has no such constant."
 lacks "it does not list the constants that went with it" "not in the Solution's export"
+
+# From here on the two modules stand alone, with a proved Solution.
+# $1 = lines before the theorem, $2 = its name, $3 = the statement in the Challenge,
+# $4 = the statement in the Solution, $5 = the Solution's proof.
+standalone() {
+  printf 'module\n\npublic section\n\n%s\n\ntheorem %s : %s := by\n  sorry\n' "$1" "$2" "$3" > "$p/Challenge.lean"
+  printf 'module\n\npublic section\n\n%s\n\ntheorem %s : %s := by\n  %s\n' "$1" "$2" "$4" "$5" > "$p/Solution.lean"
+}
+
+# A notation of the project's that is also a word this script's own Lean uses. The comparison
+# reads the exports and imports nothing of the project's, so it cannot be affected.
+standalone 'notation "seen" => True' main_result seen seen trivial
+run
+expect "a project notation named like a local of the script exits 0" "$code" 0
+shows "it passes" "PASS: the"
+
+# The same with a real difference. The list of what differs is made from the exports. The
+# printed forms need the project's modules imported, where the notation stops Lean: the
+# verdict stands and the script says what it could not make.
+holes_decls() {
+  cat <<EOF
+notation "holes" => True
+
+@[expose] def k : Nat := $1
+EOF
+}
+standalone "$(holes_decls 1)" main_result 'holes ∧ k = k' 'holes ∧ k = k' 'exact ⟨trivial, rfl⟩'
+sed -i.bak 's/def k : Nat := 1/def k : Nat := 2/' "$p/Solution.lean" && rm -f "$p/Solution.lean.bak"
+run
+expect "a real difference beside such a notation exits 1" "$code" 1
+shows "the definition that differs is listed" "  def k: value"
+shows "it says the printed forms could not be made" "Their printed forms could not be made"
+shows "the verdict is given" "FAIL: Challenge and Solution differ."
+
+# A quoted name with a line break in it is a legal Lean name. JSON writes the break as \n.
+broken_name='«line
+break»'
+cat > "$p/comparator.json" <<'EOF'
+{
+  "challenge_module": "Challenge",
+  "solution_module": "Solution",
+  "theorem_names": ["«line\nbreak»"],
+  "definition_names": [],
+  "permitted_axioms": ["propext", "Quot.sound", "Classical.choice"]
+}
+EOF
+standalone '' "$broken_name" True True trivial
+run
+expect "a theorem whose name holds a line break exits 0" "$code" 0
+shows "it passes" "PASS: the"
+
+standalone '' "$broken_name" True 'True ∧ True' 'exact ⟨trivial, trivial⟩'
+run
+expect "the same theorem with another statement in the Solution exits 1" "$code" 1
+shows "it is listed under its whole name" "  theorem $broken_name: type"
+shows "the verdict is given" "FAIL: Challenge and Solution differ."
 
 echo
 if [ "$failures" -eq 0 ]; then echo "all passed"; else echo "$failures failed"; exit 1; fi

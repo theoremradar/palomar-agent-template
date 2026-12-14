@@ -13,18 +13,23 @@ set -euo pipefail
 #   1. builds both modules and exports each with the toolchain's `leanexport`,
 #      from the theorems, permitted axioms and definitions named in
 #      `comparator.json`, as `lake comparator` does;
-#   2. reads the two exports back and calls `Lake.Check.compareAt` on them, the
-#      function `lake comparator` calls. That decides PASS or FAIL. Equality is
-#      Lean's own, on the exported constants: bound-variable names do not
-#      count, and nothing is decided on printed text.
+#   2. reads the two exports back, reads those names from `comparator.json` as
+#      `lake comparator` reads them, and calls `Lake.Check.compareAt`, the
+#      function `lake comparator` calls. Once both exports and the names are
+#      there, that call alone decides PASS or FAIL. Equality is Lean's own, on
+#      the exported constants: bound-variable names do not count, and nothing
+#      is decided on printed text.
+# Where it cannot get that far (no `comparator.json`, a build or an export that
+# fails, a comparison that cannot run), it stops without a verdict on the
+# statements.
 # What it leaves out of `lake comparator`: the sandbox, the check of the
 # Solution's axioms, the kernels, and the kernel's built-in constants (`Nat.add`
 # and the like), which come from Lean's core and are the same in both exports.
 # So a PASS here says the statements match; it does not say the proof is accepted.
 #
-# Only when the two differ, as a guide to where:
-#   3. it lists the constants declared in the Challenge module that differ in
-#      the exports, and which part of each differs;
+# Only when the two differ, and after the verdict, as a guide to where:
+#   3. it lists the constants Comparator reaches from those names that differ
+#      in the two exports, and which part of each differs;
 #   4. it names any name private to the Challenge module (`_private.<Module>.0.…`)
 #      that one of them refers to, since the Solution's copy of such a name is in
 #      another module and is never the same constant;
@@ -32,6 +37,10 @@ set -euo pipefail
 #      The printed forms are not the verdict: printing shows bound-variable
 #      names, and stops after a number of steps, so two different terms can
 #      print alike and two equal ones differently.
+# Steps 3 and 4 read the exports only. Step 5 is the one place where Lean reads
+# a file of this script's with the project's modules imported, so a notation of
+# the project's can stop it; the verdict stands, and the script says that the
+# printed forms could not be made.
 # A definition named in `definition_names` is a deliberate hole in the
 # Challenge, and a theorem named in `theorem_names` is what the Solution proves:
 # Comparator compares the type of each and not its value.
@@ -40,8 +49,9 @@ set -euo pipefail
 # that uses Mathlib this takes minutes and some hundreds of megabytes of
 # temporary space.
 #
-# Exit codes: 0 the two match; 1 they differ, or the check could not run (the
-# last line says which: it starts with FAIL or with error).
+# Exit codes: 0 the two match. 1 otherwise: a line starting with `FAIL:` says
+# that they differ, and advice may follow it; without such a line the check
+# could not run, and a line starting with `error:` usually says why.
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
@@ -59,10 +69,11 @@ lake build "$challenge_mod" "$solution_mod" >/dev/null
 
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/check-statements.XXXXXX")
 trap 'rm -rf "$tmpdir"' EXIT
-tab=$(printf '\t')
 
-# The names Comparator starts from, one to a line: its theorem targets (the
-# named theorems and the permitted axioms), and its definition holes.
+# The names the exporter starts from: Comparator's theorem targets (the named
+# theorems and the permitted axioms) and its definition holes. Each is written
+# whole, with a NUL after it, since a quoted Lean name can hold any other
+# character, a line break included.
 python3 - "$tmpdir" <<'PY'
 import json, pathlib, sys
 
@@ -75,37 +86,257 @@ def names(key):
     if not isinstance(value, list) or not all(isinstance(x, str) and x.strip() for x in value):
         print(f"error: comparator.json: {key} must be a list of names", file=sys.stderr)
         raise SystemExit(1)
-    if any("\n" in x for x in value):
-        print(f"error: comparator.json: a name in {key} holds a line break", file=sys.stderr)
+    if any("\0" in x for x in value):
+        print(f"error: comparator.json: a name in {key} holds a NUL character", file=sys.stderr)
         raise SystemExit(1)
     return value
 
 
-targets = names("theorem_names") + names("permitted_axioms")
-holes = names("definition_names")
-if not targets and not holes:
+roots = names("theorem_names") + names("permitted_axioms") + names("definition_names")
+if not roots:
     print("error: comparator.json names no theorem and no definition", file=sys.stderr)
     raise SystemExit(1)
-(out / "targets.txt").write_text("".join(x + "\n" for x in targets), encoding="utf-8")
-(out / "holes.txt").write_text("".join(x + "\n" for x in holes), encoding="utf-8")
+(out / "roots.bin").write_bytes("".join(x + "\0" for x in roots).encode("utf-8"))
 PY
 
 roots=()
-while IFS= read -r name; do
-  [ -n "$name" ] && roots+=("$name")
-done < <(cat "$tmpdir/targets.txt" "$tmpdir/holes.txt")
+while IFS= read -r -d '' name; do
+  roots+=("$name")
+done < "$tmpdir/roots.bin"
 
-# Lean source that prints the closure (mode "closure") or the constants listed
-# in a file (mode "print"). Both are for steps 3 to 5 and decide nothing.
+# Steps 1 and 2: the exports, and Comparator's comparison of them.
+export_module() {
+  # $1 = module, $2 = output file
+  if ! lake env leanexport "$1" -- "${roots[@]}" > "$2" 2> "$2.err"; then
+    cat "$2.err" >&2
+    echo "error: \`leanexport\` could not export $1 (see above). This check needs the toolchain's" >&2
+    echo "\`leanexport\`, which comes with the Lean that has \`lake comparator\`." >&2
+    exit 1
+  fi
+}
+echo "==> Exporting $challenge_mod and $solution_mod, as Comparator does"
+export_module "$challenge_mod" "$tmpdir/challenge.ndjson"
+export_module "$solution_mod" "$tmpdir/solution.ndjson"
+
+# This program imports nothing of the project's: it reads `comparator.json` and
+# the two exports as data. Its first line of output is the verdict. What follows
+# that line is steps 3 and 4, and cannot change it.
+cat > "$tmpdir/compare.lean" <<'LEAN'
+import Lake.Check.Compare
+import Lake.Check.Util
+import LeanExport.Parse
+import Lean.Data.Json
+import Std.Data.HashSet
+open Lean
+
+def readExport (path : String) : IO LeanExport.ExportedEnv := do
+  LeanExport.parseStream <| .ofHandle (← IO.FS.Handle.mk path .read)
+
+/-- The names under `key`, read as `lake comparator` reads them: `String.toName`. -/
+def namesAt (cfg : Json) (key : String) : IO (Array Name) := do
+  match cfg.getObjVal? key with
+  | .error _ | .ok .null => return #[]
+  | .ok value =>
+    let strings ← IO.ofExcept (fromJson? value : Except String (Array String))
+    strings.mapM fun s =>
+      match s.toName with
+      | .anonymous => throw <| IO.userError s!"comparator.json: {key}: not a Lean name: {s}"
+      | n => pure n
+
+def kindOf : ConstantInfo → String
+  | .defnInfo _ => "def" | .thmInfo _ => "theorem" | .inductInfo _ => "inductive"
+  | .ctorInfo _ => "constructor" | .recInfo _ => "recursor" | .opaqueInfo _ => "opaque"
+  | .axiomInfo _ => "axiom" | .quotInfo _ => "quot"
+
+/-- Which part of two unequal constants differs, for the report only. -/
+def whatDiffers (a b : ConstantInfo) (valueCounts : Bool) : String := Id.run do
+  if kindOf a != kindOf b then return s!"a {kindOf a} in the Challenge, a {kindOf b} in the Solution"
+  let mut parts : Array String := #[]
+  if a.levelParams != b.levelParams then parts := parts.push "universe parameters"
+  if a.type != b.type then parts := parts.push "type"
+  if valueCounts then
+    match a.value? (allowOpaque := true), b.value? (allowOpaque := true) with
+    | some x, some y => if x != y then parts := parts.push (if a matches .thmInfo _ then "proof term" else "value")
+    | none, none => pure ()
+    | _, _ => parts := parts.push "value"
+  if parts.isEmpty then
+    return "neither type nor value: reducibility, safety, or the list of constructors or of the mutual block"
+  return ", ".intercalate parts.toList
+
+/-- What Comparator reads of a constant it compares in full (`Lake.Check.runForUsedConsts`). -/
+def usedBy (ci : ConstantInfo) : Array Name :=
+  (Lake.Check.runForUsedConsts (m := StateM (Array Name)) ci fun n => modify (·.push n)) |>.run #[] |>.2
+
+/-- Whether a name is one Lean made for a matcher: a component `match_` and a digit. -/
+def isMatcherName (n : Name) : Bool :=
+  n.components.any fun c =>
+    match c with
+    | .str _ s => match s.toList with
+      | 'm' :: 'a' :: 't' :: 'c' :: 'h' :: '_' :: d :: _ => d.isDigit
+      | _ => false
+    | _ => false
+
+/--
+For the report only: the constants reached from the names as `compareAt` reaches them, that are
+not the same in the two exports. Unlike `compareAt` this goes on after the first one.
+-/
+def differing (challenge solution : LeanExport.ExportedEnv) (targets holes : Array Name)
+    (privatePrefix : Name) : Array (Name × String × String) := Id.run do
+  let mut todo : Array Name := targets ++ holes
+  let mut seen : Std.HashSet Name := {}
+  let mut found : Array (Name × String × String) := #[]
+  while !todo.isEmpty do
+    let n := todo.back!
+    todo := todo.pop
+    if seen.contains n then continue
+    seen := seen.insert n
+    let some a := challenge.constMap[n]? | continue
+    let typeOnly := targets.contains n || holes.contains n
+    todo := todo ++ (if typeOnly then a.type.getUsedConstants else usedBy a)
+    let some b := solution.constMap[n]?
+      | unless privatePrefix.isPrefixOf n do
+          found := found.push (n, kindOf a, "not in the Solution's export")
+        continue
+    if targets.contains n then
+      -- as `compareAt`: both theorems or both axioms, and the same statement
+      match a, b with
+      | .thmInfo _, .thmInfo _ | .axiomInfo _, .axiomInfo _ =>
+        if a.toConstantVal != b.toConstantVal then found := found.push (n, kindOf a, whatDiffers a b false)
+      | _, _ =>
+        found := found.push (n, kindOf a,
+          s!"a {kindOf a} in the Challenge, a {kindOf b} in the Solution: a named theorem has to be a theorem in both, or an axiom in both")
+    else if holes.contains n then
+      match a, b with
+      | .defnInfo x, .defnInfo y =>
+        if !Lake.Check.definitionHoleMatches x y then found := found.push (n, kindOf a, whatDiffers a b false)
+      | _, _ => found := found.push (n, kindOf a, "a definition hole has to be a definition in both")
+    else if a != b then
+      found := found.push (n, kindOf a, whatDiffers a b true)
+  return found.qsort fun x y => Name.lt x.1 y.1
+
+def report (challenge solution : LeanExport.ExportedEnv) (targets holes : Array Name)
+    (challengeMod solutionMod differPath : String) : IO Unit := do
+  let privatePrefix := Name.mkNum (`_private ++ challengeMod.toName) 0
+  let found := differing challenge solution targets holes privatePrefix
+  if found.isEmpty then
+    IO.println "No constant reached from the names in comparator.json could be singled out. The line above is"
+    IO.println "Comparator's own, and names the constant it stopped at."
+  else
+    IO.println "The constants that differ in the two exports:"
+    for (n, kind, what) in found do
+      IO.println s!"  {kind} {n}: {what}"
+  let mut told := false
+  let mut matcher := false
+  let mut other := false
+  for (n, _, _) in found do
+    let some a := challenge.constMap[n]? | continue
+    let used := if targets.contains n || holes.contains n then a.type.getUsedConstants else usedBy a
+    let mut said : Array Name := #[]
+    for u in used do
+      if privatePrefix.isPrefixOf u && !said.contains u then
+        said := said.push u
+        unless told do
+          IO.println s!"Of these, a name private to {challengeMod} is referred to by:"
+          told := true
+        IO.println s!"  {n}  refers to  {u}"
+        if isMatcherName u then matcher := true else other := true
+  if told then
+    IO.println s!"Lean names such a helper after the module it is in, so {challengeMod} and {solutionMod} never agree on it."
+  if matcher then
+    IO.println "A `match_N` comes from pattern-matching syntax in a proof inside a restated definition:"
+    IO.println "`let ⟨a, ha⟩ := h`, `have ⟨a, ha⟩ := h`, `fun ⟨a, ha⟩ => …`, `intro ⟨a, ha⟩` or `match`, inside `by`."
+    IO.println "Rewrite it, in both files, with `obtain ⟨a, ha⟩ := h`, `rcases`, `cases` or `Exists.elim`: these generate no matcher."
+  if other then
+    IO.println "A private name that is not a `match_N`: mark the restated definition it belongs to `@[expose]`,"
+    IO.println "and declare nothing it uses `private`."
+  -- for step 5: the names, as Lean writes them
+  IO.FS.writeFile differPath <| Json.compress <| .arr <| found.map fun (n, _, _) => .str n.toString
+
+def main (args : List String) : IO UInt32 := do
+  let [configPath, challengePath, solutionPath, challengeMod, solutionMod, differPath] := args
+    | throw <| IO.userError "usage: compare.lean CONFIG CHALLENGE SOLUTION CHALLENGE_MODULE SOLUTION_MODULE DIFFER"
+  let cfg ← IO.ofExcept <| Json.parse (← IO.FS.readFile configPath)
+  let theorems ← namesAt cfg "theorem_names"
+  let axioms ← namesAt cfg "permitted_axioms"
+  let holes ← namesAt cfg "definition_names"
+  let targets := theorems ++ axioms
+  let challenge ← readExport challengePath
+  let solution ← readExport solutionPath
+  let out ← IO.getStdout
+  -- The call `lake comparator` makes (`Lake/CLI/Check.lean`, `verifyCompare`), without the
+  -- kernel's built-in constants.
+  match Lake.Check.compareAt challenge solution targets holes #[] with
+  | .ok () =>
+    IO.println "SAME"
+    return 0
+  | .error message =>
+    -- A name `comparator.json` gives that an export lacks: `compareAt` has refused it above. This
+    -- only chooses the words.
+    let named := targets ++ holes
+    let lacking (env : LeanExport.ExportedEnv) := named.filter fun n => !env.constMap.contains n
+    let inChallenge := lacking challenge
+    let inSolution := lacking solution
+    IO.println (if inChallenge.isEmpty && inSolution.isEmpty then "DIFFERENT" else "MISSING")
+    out.flush
+    try
+      IO.println s!"Comparator's comparison: {message}"
+      if inChallenge.isEmpty && inSolution.isEmpty then
+        report challenge solution targets holes challengeMod solutionMod differPath
+      else
+        for n in inChallenge do
+          IO.println s!"  comparator.json names {n}, and {challengeMod} has no such constant."
+        for n in inSolution do
+          IO.println s!"  comparator.json names {n}, and {solutionMod} has no such constant."
+    catch e =>
+      IO.println s!"(The list of what differs could not be finished: {e}. That changes nothing above.)"
+    out.flush
+    return 1
+LEAN
+
+echo "==> Comparing the exports with Comparator's own comparison"
+status=0
+lake env lean --run "$tmpdir/compare.lean" comparator.json "$tmpdir/challenge.ndjson" "$tmpdir/solution.ndjson" \
+  "$challenge_mod" "$solution_mod" "$tmpdir/differ.json" > "$tmpdir/verdict.txt" 2> "$tmpdir/verdict.err" || status=$?
+first=$(head -n 1 "$tmpdir/verdict.txt")
+
+if [ "$status" -eq 0 ] && [ "$first" = "SAME" ]; then
+  # An export that panicked is not one to pass on, whatever was compared.
+  if grep -q "PANIC" "$tmpdir/challenge.ndjson.err" "$tmpdir/solution.ndjson.err" "$tmpdir/verdict.err"; then
+    cat "$tmpdir/challenge.ndjson.err" "$tmpdir/solution.ndjson.err" "$tmpdir/verdict.err" >&2
+    echo "error: Lean panicked while exporting or comparing (see above), so the comparison is not to be trusted." >&2
+    exit 1
+  fi
+  echo "PASS: the constants Comparator compares are identical in $challenge_mod and $solution_mod, by Comparator's comparison of the two exports."
+  exit 0
+fi
+
+case "$first" in
+  DIFFERENT | MISSING) ;;
+  *)
+    cat "$tmpdir/challenge.ndjson.err" "$tmpdir/solution.ndjson.err" "$tmpdir/verdict.txt" "$tmpdir/verdict.err" >&2
+    echo "error: the comparison could not run (see above). It needs \`Lake.Check.Compare\` and \`LeanExport.Parse\`," >&2
+    echo "which come with the Lean that has \`lake comparator\`." >&2
+    exit 1
+    ;;
+esac
+
+# From here on the verdict is FAIL. Steps 3 to 5 say where, and nothing in them changes it.
+tail -n +2 "$tmpdir/verdict.txt" >&2
+
+if [ "$first" = "MISSING" ]; then
+  echo "FAIL: $challenge_mod and $solution_mod do not both have what comparator.json names." >&2
+  exit 1
+fi
+
+# Step 5. Lean source that prints the constants named in a JSON list, from one module.
 gen() {
   python3 - "$@" <<'PY'
 import json, sys
 
-mode, mod, challenge_mod = sys.argv[1], sys.argv[2], sys.argv[3]
+mod, wanted = sys.argv[1], json.load(open(sys.argv[2], encoding="utf-8"))
 cfg = json.load(open("comparator.json"))
 holes = cfg.get("definition_names") or []
 targets = cfg.get("theorem_names") or []
-roots = targets + holes
 
 
 def names(xs):
@@ -118,53 +349,7 @@ print("open Lean Elab Command Meta")
 print("set_option pp.all true")
 print("set_option pp.proofs true")
 print("set_option maxRecDepth 100000")
-if mode == "closure":
-    print(f"""
-#eval show CommandElabM Unit from do
-  let env ← getEnv
-  let some idx := env.getModuleIdx? `{challenge_mod} | throwError "module {challenge_mod} not found"
-  let holes : List Name := {names(holes)}
-  let targets : List Name := {names(targets)}
-  -- What Comparator reads of a constant, as `Lake.Check.runForUsedConsts` has
-  -- it: the type; for a constant that is neither a hole nor a named theorem,
-  -- also the value (a theorem's proof and an opaque's value included), an
-  -- inductive's constructors and mutual block, a constructor's type, and a
-  -- recursor's rules.
-  let usedBy (n : Name) (ci : ConstantInfo) : Array Name := Id.run do
-    let mut used := ci.type.getUsedConstants
-    if holes.contains n || targets.contains n then return used
-    if let some v := ci.value? (allowOpaque := true) then used := used ++ v.getUsedConstants
-    match ci with
-    | .inductInfo v => used := used ++ v.ctors.toArray ++ v.all.toArray
-    | .ctorInfo v => used := used.push v.induct
-    | .recInfo v =>
-      for r in v.rules do
-        used := (used.push r.ctor) ++ r.rhs.getUsedConstants
-    | _ => pure ()
-    return used
-  let mut seen : Array Name := #[]
-  let mut todo : List Name := {names(roots)}
-  while !todo.isEmpty do
-    let n := todo.head!
-    todo := todo.tail!
-    if seen.contains n then continue
-    let some ci := env.find? n | throwError "unknown constant {{n}} in {challenge_mod}"
-    unless env.getModuleIdxFor? n == some idx do continue
-    seen := seen.push n
-    todo := (usedBy n ci).toList ++ todo
-  for n in seen.qsort Name.lt do
-    if isPrivateName n then continue
-    IO.println n
-    let some ci := env.find? n | continue
-    let mut told : Array Name := #[]
-    for u in usedBy n ci do
-      if isPrivateName u && env.getModuleIdxFor? u == some idx && !told.contains u then
-        told := told.push u
-        IO.println s!"PRIVATE\\t{{n}}\\t{{u}}"
-""")
-else:
-    wanted = [l.strip() for l in open(sys.argv[4], encoding="utf-8") if l.strip()]
-    print(f"""
+print(f"""
 #eval show CommandElabM Unit from do
   let env ← getEnv
   let holes : List Name := {names(holes)}
@@ -196,215 +381,27 @@ else:
 """)
 PY
 }
-
-run_lean() {
-  # $1 = output file; Lean source on stdin
-  if ! lake env lean --stdin > "$1" 2>&1; then
-    cat "$1" >&2
-    echo "FAIL: Lean reported an error while reading the statements (see above)." >&2
-    exit 1
-  fi
-}
-
-# The constants declared in the Challenge module that Comparator reaches. A
-# name `comparator.json` gives that the Challenge does not declare stops here.
-gen closure "$challenge_mod" "$challenge_mod" | run_lean "$tmpdir/closure.txt"
-grep -v "^PRIVATE$tab" "$tmpdir/closure.txt" > "$tmpdir/names.txt" || true
-grep "^PRIVATE$tab" "$tmpdir/closure.txt" > "$tmpdir/private.txt" || true
-count=$(grep -c . "$tmpdir/names.txt" || true)
-
-# Steps 1 and 2: the exports, and Comparator's comparison of them.
-export_module() {
+print_forms() {
   # $1 = module, $2 = output file
-  if ! lake env leanexport "$1" -- "${roots[@]}" > "$2" 2> "$2.err"; then
-    cat "$2.err" >&2
-    echo "error: \`leanexport\` could not export $1 (see above). This check needs the toolchain's" >&2
-    echo "\`leanexport\`, which comes with the Lean that has \`lake comparator\`." >&2
-    exit 1
-  fi
+  gen "$1" "$tmpdir/differ.json" | lake env lean --stdin > "$2" 2>&1
 }
-echo "==> Exporting $challenge_mod and $solution_mod, as Comparator does"
-export_module "$challenge_mod" "$tmpdir/challenge.ndjson"
-export_module "$solution_mod" "$tmpdir/solution.ndjson"
 
-cat > "$tmpdir/compare.lean" <<'LEAN'
-import Lake.Check.Compare
-import LeanExport.Parse
-open Lean
-
-def readExport (path : String) : IO LeanExport.ExportedEnv := do
-  LeanExport.parseStream <| .ofHandle (← IO.FS.Handle.mk path .read)
-
-def readNames (path : String) : IO (Array Name) := do
-  let mut names := #[]
-  for line in ← IO.FS.lines path do
-    if line.trimAscii.isEmpty then continue
-    match Syntax.decodeNameLit ("`" ++ line) with
-    | some n => names := names.push n
-    | none => throw <| IO.userError s!"not a Lean name: {line}"
-  return names
-
-def kindOf : ConstantInfo → String
-  | .defnInfo _ => "def" | .thmInfo _ => "theorem" | .inductInfo _ => "inductive"
-  | .ctorInfo _ => "constructor" | .recInfo _ => "recursor" | .opaqueInfo _ => "opaque"
-  | .axiomInfo _ => "axiom" | .quotInfo _ => "quot"
-
-/-- Which part of two unequal constants differs, for the report only. -/
-def whatDiffers (a b : ConstantInfo) (valueCounts : Bool) : String := Id.run do
-  if kindOf a != kindOf b then return s!"a {kindOf a} in the Challenge, a {kindOf b} in the Solution"
-  let mut parts : Array String := #[]
-  if a.levelParams != b.levelParams then parts := parts.push "universe parameters"
-  if a.type != b.type then parts := parts.push "type"
-  if valueCounts then
-    match a.value? (allowOpaque := true), b.value? (allowOpaque := true) with
-    | some x, some y => if x != y then parts := parts.push (if a matches .thmInfo _ then "proof term" else "value")
-    | none, none => pure ()
-    | _, _ => parts := parts.push "value"
-  if parts.isEmpty then
-    return "neither type nor value: reducibility, safety, or the list of constructors or of the mutual block"
-  return ", ".intercalate parts.toList
-
-def main (args : List String) : IO UInt32 := do
-  let [challengePath, solutionPath, targetsPath, holesPath, reachedPath] := args
-    | throw <| IO.userError "usage: compare.lean CHALLENGE SOLUTION TARGETS HOLES REACHED"
-  let challenge ← readExport challengePath
-  let solution ← readExport solutionPath
-  let targets ← readNames targetsPath
-  let holes ← readNames holesPath
-  -- The call `lake comparator` makes (`Lake/CLI/Check.lean`, `verifyCompare`), without the
-  -- kernel's built-in constants.
-  match Lake.Check.compareAt challenge solution targets holes #[] with
-  | .ok () =>
-    IO.println "SAME"
-    return 0
-  | .error message =>
-    IO.println s!"DIFFERENT\t{message}"
-    for n in ← readNames reachedPath do
-      let some a := challenge.constMap[n]? | continue
-      let some b := solution.constMap[n]?
-        | IO.println s!"CONST\t{n}\t{kindOf a}\tnot in the Solution's export"; continue
-      if targets.contains n then
-        -- as `compareAt`: both theorems or both axioms, and the same statement
-        let sameKind := match a, b with
-          | .thmInfo _, .thmInfo _ | .axiomInfo _, .axiomInfo _ => true
-          | _, _ => false
-        if !sameKind || a.toConstantVal != b.toConstantVal then
-          IO.println s!"CONST\t{n}\t{kindOf a}\t{whatDiffers a b false}"
-      else if holes.contains n then
-        match a, b with
-        | .defnInfo x, .defnInfo y =>
-          if !Lake.Check.definitionHoleMatches x y then
-            IO.println s!"CONST\t{n}\t{kindOf a}\t{whatDiffers a b false}"
-        | _, _ => IO.println s!"CONST\t{n}\t{kindOf a}\ta definition hole has to be a definition in both"
-      else if a != b then
-        IO.println s!"CONST\t{n}\t{kindOf a}\t{whatDiffers a b true}"
-    return 1
-LEAN
-
-echo "==> Comparing the exports with Comparator's own comparison"
-status=0
-lake env lean --run "$tmpdir/compare.lean" "$tmpdir/challenge.ndjson" "$tmpdir/solution.ndjson" \
-  "$tmpdir/targets.txt" "$tmpdir/holes.txt" "$tmpdir/names.txt" > "$tmpdir/verdict.txt" 2> "$tmpdir/verdict.err" || status=$?
-first=$(head -n 1 "$tmpdir/verdict.txt")
-
-if [ "$status" -eq 0 ] && [ "$first" = "SAME" ]; then
-  # An export that panicked is not one to pass on, whatever was compared.
-  if grep -q "PANIC" "$tmpdir/challenge.ndjson.err" "$tmpdir/solution.ndjson.err" "$tmpdir/verdict.err"; then
-    cat "$tmpdir/challenge.ndjson.err" "$tmpdir/solution.ndjson.err" "$tmpdir/verdict.err" >&2
-    echo "error: Lean panicked while exporting or comparing (see above), so the comparison is not to be trusted." >&2
-    exit 1
-  fi
-  echo "PASS: the $count compared constants declared in $challenge_mod are identical in $challenge_mod and $solution_mod, by Comparator's comparison of the two exports."
-  exit 0
-fi
-
-case "$first" in
-  "DIFFERENT$tab"*) ;;
-  *)
-    cat "$tmpdir/challenge.ndjson.err" "$tmpdir/solution.ndjson.err" "$tmpdir/verdict.txt" "$tmpdir/verdict.err" >&2
-    echo "error: the comparison could not run (see above). It needs \`Lake.Check.Compare\` and \`LeanExport.Parse\`," >&2
-    echo "which come with the Lean that has \`lake comparator\`." >&2
-    exit 1
-    ;;
-esac
-
-# A name `comparator.json` gives that a module does not declare: the exporter says so and goes
-# on, and the comparison then misses it. Say that, and not which other constants went with it.
-missing_in() {
-  sed -n 's/^PANIC .*: Constant \(.*\) not found in environment\.$/\1/p' "$1"
-}
-missing_challenge=$(missing_in "$tmpdir/challenge.ndjson.err")
-missing_solution=$(missing_in "$tmpdir/solution.ndjson.err")
-if [ -n "$missing_challenge$missing_solution" ]; then
-  {
-    echo "Comparator's comparison: ${first#DIFFERENT$tab}"
-    missing_in "$tmpdir/challenge.ndjson.err" | while IFS= read -r name; do
-      echo "  comparator.json names $name, and $challenge_mod has no such constant."
-    done
-    missing_in "$tmpdir/solution.ndjson.err" | while IFS= read -r name; do
-      echo "  comparator.json names $name, and $solution_mod has no such constant."
-    done
-    echo "FAIL: $challenge_mod and $solution_mod do not both have what comparator.json names."
-  } >&2
-  exit 1
-fi
-
-# Steps 3 to 5: where they differ. None of this changes the verdict.
-{
-  echo "Comparator's comparison: ${first#DIFFERENT$tab}"
-  grep "^CONST$tab" "$tmpdir/verdict.txt" > "$tmpdir/differ.txt" || true
-  : > "$tmpdir/differ-names.txt"
-  if [ -s "$tmpdir/differ.txt" ]; then
-    echo "The constants declared in $challenge_mod that differ in the two exports:"
-    while IFS="$tab" read -r _ const kind what; do
-      echo "  $kind $const: $what"
-      echo "$const" >> "$tmpdir/differ-names.txt"
-    done < "$tmpdir/differ.txt"
+if [ -s "$tmpdir/differ.json" ] && [ "$(cat "$tmpdir/differ.json")" != "[]" ]; then
+  if print_forms "$challenge_mod" "$tmpdir/challenge.txt" && print_forms "$solution_mod" "$tmpdir/solution.txt"; then
+    {
+      echo "Their printed forms, as a guide (bound-variable names do not count for Comparator, and printing"
+      echo "stops after a number of steps, so a real difference can lie beyond what is shown):"
+      if diff -u --label "$challenge_mod" --label "$solution_mod" "$tmpdir/challenge.txt" "$tmpdir/solution.txt"; then
+        echo "  (the printed forms are the same: the difference is past where printing stops, or in something"
+        echo "  printing does not show)"
+      fi
+    } >&2
   else
-    echo "No constant declared in $challenge_mod differs in the two exports: the difference is in a"
-    echo "name that $challenge_mod does not declare, or in one that an export lacks. The line above names it."
+    {
+      echo "(Their printed forms could not be made: Lean stopped on the file that prints them, which a notation"
+      echo "of the project's can cause. That changes nothing above.)"
+    } >&2
   fi
-
-  matcher=0
-  other=0
-  told=0
-  while IFS="$tab" read -r _ const private; do
-    grep -Fxq -- "$const" "$tmpdir/differ-names.txt" || continue
-    if [ "$told" -eq 0 ]; then
-      echo "Of these, a name private to $challenge_mod is referred to by:"
-      told=1
-    fi
-    echo "  $const  refers to  $private"
-    case "$private" in
-      *.match_[0-9]*) matcher=1 ;;
-      *) other=1 ;;
-    esac
-  done < "$tmpdir/private.txt"
-  if [ "$told" -eq 1 ]; then
-    echo "Lean names such a helper after the module it is in, so $challenge_mod and $solution_mod never agree on it."
-  fi
-  if [ "$matcher" -eq 1 ]; then
-    echo "A \`match_N\` comes from pattern-matching syntax in a proof inside a restated definition:"
-    echo "\`let ⟨a, ha⟩ := h\`, \`have ⟨a, ha⟩ := h\`, \`fun ⟨a, ha⟩ => …\`, \`intro ⟨a, ha⟩\` or \`match\`, inside \`by\`."
-    echo "Rewrite it, in both files, with \`obtain ⟨a, ha⟩ := h\`, \`rcases\`, \`cases\` or \`Exists.elim\`: these generate no matcher."
-  fi
-  if [ "$other" -eq 1 ]; then
-    echo "A private name that is not a \`match_N\`: mark the restated definition it belongs to \`@[expose]\`,"
-    echo "and declare nothing it uses \`private\`."
-  fi
-} >&2
-
-if [ -s "$tmpdir/differ-names.txt" ]; then
-  gen print "$challenge_mod" "$challenge_mod" "$tmpdir/differ-names.txt" | run_lean "$tmpdir/challenge.txt"
-  gen print "$solution_mod" "$challenge_mod" "$tmpdir/differ-names.txt" | run_lean "$tmpdir/solution.txt"
-  {
-    echo "Their printed forms, as a guide (bound-variable names do not count for Comparator, and printing"
-    echo "stops after a number of steps, so a real difference can lie beyond what is shown):"
-    if diff -u --label "$challenge_mod" --label "$solution_mod" "$tmpdir/challenge.txt" "$tmpdir/solution.txt"; then
-      echo "  (the printed forms are the same: the difference is past where printing stops, or in something"
-      echo "  printing does not show)"
-    fi
-  } >&2
 fi
 
 {

@@ -4,16 +4,22 @@
 
 From one project made from the template. It passed `./scripts/check-statements.sh` and then failed Comparator with "Const does not match between challenge and target" on a `_proof_8` helper of a restated definition. A proof field of that definition took a hypothesis apart with `let ⟨a, ha⟩ := h` inside `by`. Lean compiles that into a matcher private to the module, so the helper has the same type and another proof term in `Challenge.lean` and in `<Name>/Defs.lean`. The check printed theorems by type only, so it could not see the difference.
 
+A first repair printed those proofs as well and compared the text. A review of it found three ways in which the printed term is not the term. A constant that only such a proof uses was never compared. Two different proofs print alike once both pass the printer's limit. And two equal proofs print differently when a bound variable has another name. So the check no longer decides anything on printed text.
+
 Fixed:
-- **`check-statements.sh` compares the proofs inside restated definitions.** A theorem reached from a compared statement, other than one named in `theorem_names`, is now printed with its proof term, as a definition is with its body. These are the `_proof_N` helpers Lean makes for a proof field. Comparator compares the whole constant, and so does the diff now.
-- **It fails, before the diff, where a compared constant refers to a name private to the Challenge module.** Lean names such a helper after the module it is in, so the Solution's copy is never the same constant. The check names the constant and the private name and says what to write instead: `obtain`, `rcases`, `cases` or `Exists.elim` for a `match_N`, and `@[expose]` for anything else. A restated definition without `@[expose]` used to end here in a Lean parse error.
-- **When the diff fails, the constants that differ are listed by name** under it.
-- **A rule for the case** (`.claude/rules/lean.md`): no pattern-matching syntax in a proof inside a restated definition.
+- **`check-statements.sh` gives Comparator's own answer about the statements.** It exports both modules with the toolchain's `leanexport`, from the theorems, permitted axioms and definitions named in `comparator.json`, and calls `Lake.Check.compareAt` on the two exports: the exporter and the function `lake comparator` uses. So it follows the proof inside a restated definition to whatever that proof uses, compares the exported terms and not their printed forms, and does not count the names of bound variables. It leaves out the rest of `lake comparator`: the sandbox, the check of the Solution's axioms, the kernels, and the kernel's built-in constants. A PASS says that the statements match, not that the proof is accepted.
+- **When the two differ it says where**, and none of this changes the verdict. Comparator's message comes first. Then the constants declared in the Challenge module that differ in the two exports, each with the part that differs: type, value, proof term, or something else such as reducibility. Then any name private to the Challenge module that one of them refers to, with what to write instead: `obtain`, `rcases`, `cases` or `Exists.elim` for a `match_N`, and `@[expose]` for anything else. Last a diff of their printed forms, marked as a guide, which says so when the two print alike.
+- **A name `comparator.json` gives that a module does not declare** is reported as that, with the name and the module.
+- **A rule for the case that started this** (`.claude/rules/lean.md`): no pattern-matching syntax in a proof inside a restated definition.
+
+Changed:
+- **The check takes longer.** The exports hold every library constant the statements reach. On a project that uses Mathlib it runs for minutes where it ran for seconds, and needs some hundreds of megabytes of temporary space, which it frees.
+- **It needs the parts of the toolchain that `lake comparator` is made of:** `leanexport`, `Lake.Check.Compare` and `LeanExport.Parse`. Where one is missing it stops with an error. It never passes without the comparison.
 
 Unchanged:
-- What Comparator accepts. The check is a faster and plainer warning of a failure Comparator already gave; it is still not a replacement for it.
-- The comparison of the theorems named in `theorem_names` and of the definitions named in `definition_names`: by type only, as before.
-- CI. `test/check_statements_test.sh` runs Lean on a small project without Mathlib, so it is not among the script tests `ci.yml` runs.
+- What Comparator accepts, and the need to run it: this is its statement comparison only, made runnable where its sandbox is not.
+- The comparison of the theorems named in `theorem_names` and of the definitions named in `definition_names`: by type, as Comparator has it.
+- CI. `ci.yml` runs the script where it did, and no workflow is changed. `test/check_statements_test.sh` runs Lean on a small project without Mathlib, so it is not among the script tests `ci.yml` runs.
 - A repository made from an earlier version. `./scripts/update-guidance.sh` brings the rule and not the script, and lists `scripts/check-statements.sh` as differing: copy it from the template by hand to have the check. The rule says what an earlier copy does.
 
 This changes no protected section, so `./scripts/update-guidance.sh` applies it without stopping for the owner.

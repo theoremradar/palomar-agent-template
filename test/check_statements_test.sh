@@ -3,7 +3,9 @@ set -uo pipefail
 
 # Tests for scripts/check-statements.sh, on a throwaway Lake project that needs no Mathlib.
 # Unlike the other script tests this one runs Lean itself: it needs `lake`, and the
-# toolchain named in lean-toolchain. Each case builds three small modules.
+# toolchain named in lean-toolchain, with its `leanexport` and `Lake.Check.Compare`. Each case
+# builds three small modules. The script's verdict is `Lake.Check.compareAt` on the two exports,
+# so each case here says what Comparator's statement comparison answers for that pair of files.
 # Usage: test/check_statements_test.sh
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -59,12 +61,15 @@ public section
 $statement
 EOF
 
-# One restated definition with a proof inside it. $1 = attribute, $2 = the proof's lines.
+# One restated definition with a proof inside it. $1 = attribute, $2 = the proof's lines,
+# $3 = declarations to put before it, if any.
 defs() {
   cat <<EOF
 module
 
 public section
+
+${3:-}
 
 structure Ev where
   f : Nat → Nat
@@ -77,10 +82,11 @@ $1 def dbl (e : Ev) : Ev where
 $2
 EOF
 }
-# $1, $2: attribute and proof in Challenge.lean; $3, $4: the same in P/Defs.lean.
+# $1, $2: attribute and proof in Challenge.lean; $3, $4: the same in P/Defs.lean;
+# $5, $6: declarations before the definition in each, if any.
 project() {
-  { defs "$1" "$2"; printf '\n%s\n' "$statement"; } > "$p/Challenge.lean"
-  defs "$3" "$4" > "$p/P/Defs.lean"
+  { defs "$1" "$2" "${5:-}"; printf '\n%s\n' "$statement"; } > "$p/Challenge.lean"
+  defs "$3" "$4" "${6:-}" > "$p/P/Defs.lean"
 }
 run() { out=$("$p/scripts/check-statements.sh" 2>&1); code=$?; }
 
@@ -121,6 +127,87 @@ run
 expect "a definition that is not exposed exits 1" "$code" 1
 shows "the definition is named with its private helper" "  dbl  refers to  _private.Challenge.0.dbl._proof_"
 shows "the advice names the attribute" "@[expose]"
+
+# A constant reached only through the proof inside a restated definition. Comparator follows
+# the proof term of a helper to what it uses; the check has to as well.
+via_aux='    exact ⟨aux (e.f i), aux_spec (e.f i)⟩'
+aux_decls() {
+  cat <<EOF
+@[expose] def aux (n : Nat) : Nat := $1
+
+theorem aux_spec (n : Nat) : 2 * n = 2 * aux n := by
+  simp [aux]
+EOF
+}
+project "@[expose]" "$via_aux" "@[expose]" "$via_aux" "$(aux_decls 'n')" "$(aux_decls 'n')"
+run
+expect "a definition used only inside a helper's proof, the same in both, exits 0" "$code" 0
+
+project "@[expose]" "$via_aux" "@[expose]" "$via_aux" "$(aux_decls 'n')" "$(aux_decls 'n + 0')"
+run
+expect "the same with another body in the Solution exits 1" "$code" 1
+shows "the definition behind the proof is listed" "  def aux: value"
+lacks "the helper that uses it is not listed" "dbl._proof_"
+
+# The original fault one step further in: a public theorem, used only inside the helper's
+# proof, that takes its hypothesis apart with a pattern. The source is the same in both files.
+via_thm='    exact halves (e.h i)'
+halves='theorem halves {x : Nat} (h : ∃ a, x = 2 * a) : ∃ a, 2 * x = 2 * a := by
+  have ⟨a, ha⟩ := h
+  exact ⟨2 * a, congrArg (2 * ·) ha⟩'
+project "@[expose]" "$via_thm" "@[expose]" "$via_thm" "$halves" "$halves"
+run
+expect "a pattern in a theorem used only inside a helper's proof exits 1" "$code" 1
+shows "that theorem is listed, with its proof term" "  theorem halves: proof term"
+shows "and its private matcher is named" "  halves  refers to  _private.Challenge.0.halves.match_1"
+
+# Two proofs that differ only in the name of a bound variable are the same term.
+renamed='    intro j
+    obtain ⟨a, ha⟩ := e.h j
+    exact ⟨2 * a, congrArg (2 * ·) ha⟩'
+defs_no_intro() { defs "$1" "$2" | grep -v '^    intro i$'; }
+{ defs "@[expose]" "$obtain"; printf '\n%s\n' "$statement"; } > "$p/Challenge.lean"
+defs_no_intro "@[expose]" "$renamed" > "$p/P/Defs.lean"
+run
+expect "a proof with a bound variable renamed exits 0" "$code" 0
+shows "it says the constants are identical" "PASS: the"
+
+# Two proofs that differ only far inside a large term. Printed with Lean's default limit both
+# stop at the same place and read alike; the exported terms differ.
+large() {
+  cat <<EOF
+    refine ⟨e.f i, ?_⟩
+    refine Eq.trans (b := 2 * e.f i) ?_ ($1)
+    iterate 10 (all_goals refine Eq.trans (b := 2 * e.f i) ?_ ?_)
+    all_goals rfl
+EOF
+}
+project "@[expose]" "$(large 'Eq.refl _')" "@[expose]" "$(large 'Eq.trans (Eq.refl _) (Eq.refl _)')"
+run
+expect "a proof that differs past where printing stops exits 1" "$code" 1
+shows "the helper is listed, with its proof term" "  theorem dbl._proof_1: proof term"
+shows "the printed forms are said to be the same" "the printed forms are the same"
+
+# What Comparator compares by type only: a definition named as a hole.
+hole_used() { sed -i.bak 's/f := fun i => 2 \* e.f i/f := fun i => 2 * e.f (i + hole - hole)/' "$1" && rm -f "$1.bak"; }
+project "@[expose]" "$obtain" "@[expose]" "$obtain" '@[expose] def hole : Nat := 0' '@[expose] def hole : Nat := 7'
+hole_used "$p/Challenge.lean"
+hole_used "$p/P/Defs.lean"
+sed -i.bak 's/"definition_names": \[\]/"definition_names": ["hole"]/' "$p/comparator.json" && rm -f "$p/comparator.json.bak"
+run
+expect "a definition hole with another body in the Solution exits 0" "$code" 0
+sed -i.bak 's/"definition_names": \["hole"\]/"definition_names": []/' "$p/comparator.json" && rm -f "$p/comparator.json.bak"
+run
+expect "the same definition, not named as a hole, exits 1" "$code" 1
+shows "it is listed, with its value" "  def hole: value"
+
+# A theorem that comparator.json names and the Solution does not declare.
+project "@[expose]" "$obtain" "@[expose]" "$obtain"
+printf 'module\n\npublic import P.Defs\n\npublic section\n\ntheorem other_result : True := trivial\n' > "$p/Solution.lean"
+run
+expect "a named theorem that the Solution lacks exits 1" "$code" 1
+shows "it says which name and which module" "comparator.json names main_result, and Solution has no such constant."
+lacks "it does not list the constants that went with it" "not in the Solution's export"
 
 echo
 if [ "$failures" -eq 0 ]; then echo "all passed"; else echo "$failures failed"; exit 1; fi

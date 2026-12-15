@@ -69,5 +69,40 @@ python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d.pop("draf
 run --require
 expect "an older pin without a drafter still passes" "$code" 0
 
+# A pin that is not a JSON object is reported as invalid, with no traceback.
+for bad_pin in '[]' '"text"' 'not json'; do
+  printf '%s' "$bad_pin" > "$work/.audit-pin"
+  run --require
+  expect "a pin of $bad_pin fails" "$code" 1
+  shows "  as an invalid pin" "invalid .audit-pin" "$err"
+  case "$err" in *Traceback*) bad "  with no traceback" ;; *) ok "  with no traceback" ;; esac
+done
+
+# So is a pin nested too deeply to decode (a traceback on Python 3.9), one that is
+# not UTF-8, and one whose digests are not strings. The pin is left as it was.
+python3 -I -c 'import sys; open(sys.argv[1], "wb").write(b"[" * 2000 + b"]" * 2000)' "$work/pin.nested"
+printf '\377\376\000' > "$work/pin.notutf8"
+printf '{"challenge_sha256": null, "comparator_sha256": null}' > "$work/pin.nulls"
+for name in nested notutf8 nulls; do
+  cp "$work/pin.$name" "$work/.audit-pin"
+  run --require
+  expect "a $name pin fails" "$code" 1
+  shows "  as an invalid pin" "invalid .audit-pin" "$err"
+  case "$err" in *Traceback*) bad "  with no traceback" ;; *) ok "  with no traceback" ;; esac
+  if cmp -s "$work/pin.$name" "$work/.audit-pin"; then ok "  and is left unchanged"; else bad "  and is left unchanged"; fi
+done
+
+# Each digest is checked on its own: null in one field, the right digest in the other.
+for field in challenge_sha256 comparator_sha256; do
+  run --record --auditor "Model A" --drafter "Model B"
+  python3 -I -c 'import json,sys; p,f=sys.argv[1:]; d=json.load(open(p)); d[f]=None; open(p,"w").write(json.dumps(d))' "$work/.audit-pin" "$field"
+  cp "$work/.audit-pin" "$work/pin.before"
+  run --require
+  expect "a pin with $field null fails" "$code" 1
+  shows "  as an invalid pin" "invalid .audit-pin" "$err"
+  case "$err" in *Traceback*) bad "  with no traceback" ;; *) ok "  with no traceback" ;; esac
+  if cmp -s "$work/pin.before" "$work/.audit-pin"; then ok "  and is left unchanged"; else bad "  and is left unchanged"; fi
+done
+
 echo
 if [ "$failures" -eq 0 ]; then echo "all passed"; else echo "$failures failed"; exit 1; fi

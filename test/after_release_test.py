@@ -603,12 +603,15 @@ class ReleaseScript(unittest.TestCase):
         path.write_text("#!/bin/sh\n" + body, encoding="utf-8")
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
-    def release(self, *extra, monitor_exit=0, palomar_id=PID):
-        env = {**ENV, "PATH": f"{self.bin}{os.pathsep}{ENV['PATH']}", "MONITOR_EXIT": str(monitor_exit)}
+    def release(self, *extra, monitor_exit=0, palomar_id=PID, repo="someone/a-paper", tag="v1.0.0", confirm=True):
         ident = ["--palomar-id", palomar_id] if palomar_id else []
+        return self.run_release(repo, tag, self.sha, *ident, *extra, *(["--confirm", tag] if confirm else []),
+                                monitor_exit=monitor_exit)
+
+    def run_release(self, *args, monitor_exit=0):
+        env = {**ENV, "PATH": f"{self.bin}{os.pathsep}{ENV['PATH']}", "MONITOR_EXIT": str(monitor_exit)}
         done = subprocess.run(
-            ["bash", str(self.root / "scripts" / "release.sh"), "someone/a-paper", "v1.0.0", self.sha,
-             *ident, *extra, "--confirm", "v1.0.0"],
+            ["bash", str(self.root / "scripts" / "release.sh"), *args],
             capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL,
         )
         return done.returncode, done.stdout + done.stderr
@@ -663,7 +666,26 @@ class ReleaseScript(unittest.TestCase):
             code, out = self.release(palomar_id=ident)
             self.assertEqual(code, 2, out)
             self.assertIn(said, out)
-        code, out = self.release("--entry-version", "0")
+        for version in ("0", "two"):
+            code, out = self.release("--entry-version", version)
+            self.assertEqual(code, 2, out)
+            self.assertIn("--entry-version must be a whole number", out)
+        code, out = self.release("--palomar-id", "", palomar_id="")
+        self.assertEqual(code, 2, out)
+        self.assertIn("--palomar-id needs a value", out)
+        code, out = self.run_release("someone/a-paper", "v1.0.0", self.sha, "--palomar-id", PID, "--entry-version")
+        self.assertEqual(code, 2, out)
+        self.assertIn("--entry-version needs a value", out)
+        self.assertFalse(self.asked.exists())
+
+    def test_a_malformed_repository_tag_or_commit_is_refused_before_palomar_is_asked(self):
+        for repo in ("", " someone/a-paper", "-foo", "someone", "someone/a/paper", "someone/..", "someone/a..b"):
+            code, out = self.release(repo=repo)
+            self.assertEqual(code, 2, (repo, out))
+            self.assertIn("the repository must look like OWNER/NAME", out)
+        code, out = self.release(tag="1.0.0")
+        self.assertEqual(code, 2, out)
+        code, out = self.run_release("someone/a-paper", "v1.0.0", self.sha[:12], "--palomar-id", PID)
         self.assertEqual(code, 2, out)
         self.assertFalse(self.asked.exists())
 

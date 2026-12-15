@@ -6,17 +6,18 @@ The release is the one step of the protocol that cannot be undone: it makes a pe
 
 New:
 - **`release.sh` asks Palomar first** (`--palomar-id <ID>`, required, and `--entry-version N` for a later version of an entry, by default 1). Before anything else it reads the public entry, read-only, and stops, having created nothing, if the entry names another repository or commit (exit 1). Nothing gets past that. Forgetting `--entry-version` on a later version is caught the same way, since version 1 names the earlier commit.
-- **An entry that is not public yet stops it too** (exit 3). Palomar publishes an entry from 20 minutes to several hours after it is registered, and Stage 6 lets the release go ahead before then on the owner's word that commit `A` is the commit they registered. The script now asks for that word explicitly: it prints the commit with its subject line, and `--entry-not-public` goes on without the check and says so. A version number above the entry's latest also reads as not public: the owner's word is then the only check, as it was before.
+- **An entry that is not public yet stops it too** (exit 3). Palomar publishes an entry from 20 minutes to several hours after it is registered, and Stage 6 lets the release go ahead before then on the owner's word that commit `A` is the commit they registered. The script now asks for that word explicitly: it prints the commit with its subject line, and `--entry-not-public` goes on without the check and says so. A version number above the entry's latest, or a wrong ID, also reads as not public: the owner's word is then the only check, as it was before. To help the owner tell them apart, the script names the versions of the entry that are public.
 - **`palomar-monitor.py --registered` takes `--expect-repo` and `--expect-commit`**, and with them exits 0 on a match and 4 on a mismatch, printing no checklist. The checklist it prints otherwise gives the whole release command, the ID included.
 - **The ID goes on to `after-release.py`.** After a first release the files cannot name the entry yet, so the Zenodo record's line was `NOT CHECKED`. It is now checked for the entry like the others.
 
 Changed:
 - The release command in `AGENTS.md` (Exact SHA release), `docs/PROTOCOL.md` (Stage 6, The entry's address and step 2) and `README.md`.
+- `release.sh` checks the form of the repository (`OWNER/NAME`), and a malformed repository, tag or commit is a wrong command line: exit 2, where a malformed tag or commit exited 1 before.
 - `release.sh` needs network access to `data.palomar-registry.org`. If Palomar cannot be asked, it stops, having created nothing, and is run again later.
 
 Unchanged:
 - CI. The new cases are in `test/after_release_test.py` and `test/palomar_save_link_test.py`, which `ci.yml` already runs.
-- A repository made from an earlier version. `./scripts/update-guidance.sh` brings the guidance and not the scripts. Stage 6 says what to do with a `release.sh` that has no `--palomar-id`: leave it out, and the check by hand is the only one. To have the check, copy `scripts/release.sh` and `scripts/palomar-monitor.py` from the template together: the release script stops with a message if the monitor is the older one.
+- A repository made from an earlier version. `./scripts/update-guidance.sh` brings the guidance and not the scripts. Stage 6 says what to do with a `release.sh` from before 0.21.0, which takes none of `--palomar-id`, `--entry-version` and `--entry-not-public`: leave all three out, and the check by hand is the only one. To have the check, copy `scripts/release.sh` and `scripts/palomar-monitor.py` from the template together: the release script stops with a message if the monitor is the older one.
 
 This changes Stage 6 and the Submission & Release Guardrails in `AGENTS.md`, so `./scripts/update-guidance.sh` stops for the owner (exit 3) before applying it.
 

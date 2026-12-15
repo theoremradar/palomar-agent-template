@@ -652,6 +652,11 @@ def cmd_registered(root: pathlib.Path, args: argparse.Namespace) -> int:
     version_entries = versions_doc.get("entries") or []
     listed = any(isinstance(e, dict) and e.get("version") == ver for e in version_entries)
     if not listed:
+        public = sorted({e["version"] for e in version_entries if isinstance(e, dict) and isinstance(e.get("version"), int)})
+        if public:
+            # A version number one too high, or a wrong ID, reads the same as one not yet public:
+            # say what is public, so that the owner can tell them apart.
+            print(f"Public versions of {pid} so far: " + ", ".join(f"v{v}" for v in public) + f". v{ver} is not public.")
         print(REGISTRATION_UNDER_WAY_MSG)
         return 3
 
@@ -667,9 +672,13 @@ def cmd_registered(root: pathlib.Path, args: argparse.Namespace) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
-    source = entry.get("source") or {}
-    repo = str(source.get("repository", "<owner>/<repo>")).strip() or "<owner>/<repo>"
-    commit = str(source.get("commit", "<40-char-commit>")).strip() or "<40-char-commit>"
+    source = entry.get("source") if isinstance(entry.get("source"), dict) else {}
+    raw_repo = source.get("repository")
+    raw_repo = raw_repo.strip() if isinstance(raw_repo, str) else ""
+    raw_commit = source.get("commit")
+    raw_commit = raw_commit.strip() if isinstance(raw_commit, str) else ""
+    repo = raw_repo or "<owner>/<repo>"
+    commit = raw_commit or "<40-char-commit>"
     tag = infer_release_tag(root, commit)
     entry_url = f"https://palomar-registry.org/entry.html?id={pid}"
 
@@ -685,10 +694,10 @@ def cmd_registered(root: pathlib.Path, args: argparse.Namespace) -> int:
     expect_commit = (args.expect_commit or "").strip().lower()
     if expect_repo or expect_commit:
         differs = []
-        if expect_repo and repo.casefold() != expect_repo.casefold():
-            differs.append(f"the repository {repo}, not {expect_repo}")
-        if expect_commit and commit.lower() != expect_commit:
-            differs.append(f"the commit {commit}, not {expect_commit}")
+        if expect_repo and raw_repo.casefold() != expect_repo.casefold():
+            differs.append(f"the repository {raw_repo or '(none)'}, not {expect_repo}")
+        if expect_commit and raw_commit.lower() != expect_commit:
+            differs.append(f"the commit {raw_commit or '(none)'}, not {expect_commit}")
         if differs:
             print(f"MISMATCH: {pid} v{ver} names " + " and ".join(differs) + ".", file=sys.stderr)
             return 4

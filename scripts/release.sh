@@ -74,14 +74,21 @@ if ! [[ "$entry_version" =~ ^[1-9][0-9]*$ ]]; then
   echo "error: --entry-version must be a whole number from 1, got $entry_version" >&2
   exit 2
 fi
+# OWNER/NAME only, as GitHub and Palomar's entry write it: no extra slashes, no "." or ".." segments,
+# and nothing that starts with "-", which a command it is passed to would read as an option.
+if ! [[ "$repo" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9._-]+$ ]] \
+   || [[ "$repo" == */. || "$repo" == */.. || "$repo" == *..* ]]; then
+  echo "error: the repository must look like OWNER/NAME, got '$repo'" >&2
+  exit 2
+fi
 
 if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   echo "error: tag must look like v1.0.0, got $tag" >&2
-  exit 1
+  exit 2
 fi
 if ! [[ "$target_sha" =~ ^[0-9a-f]{40}$ ]]; then
   echo "error: target commit must be a full 40-character lowercase SHA" >&2
-  exit 1
+  exit 2
 fi
 
 root=$(cd "$(dirname "$0")/.." && pwd)

@@ -7,6 +7,7 @@ Usage: python3 test/palomar_save_link_test.py
 """
 from __future__ import annotations
 
+import argparse
 import contextlib
 import http.client
 import http.server
@@ -374,6 +375,80 @@ class FromAnotherFolder(unittest.TestCase):
         self.assertIn("A .palomar/token is in the folder above this repository", result.stderr)
         self.assertIn(f"{len(LINK) + 1} bytes", result.stderr)
         self.assertNotIn(TOKEN, result.stdout + result.stderr)
+
+
+
+class RegisteredEntry(unittest.TestCase):
+    """`--registered` with `--expect-repo` and `--expect-commit`: the check `release.sh` makes."""
+
+    PID = "PALOMAR-2026-01-02-000003"
+    SHA = "a" * 40
+
+    def ask(self, expect_repo="", expect_commit="", version=1, entries=None, listed=(1,)):
+        entries = entries if entries is not None else {
+            1: {"title": "A paper", "source": {"repository": "Someone/A-Paper", "commit": self.SHA}},
+        }
+
+        def fetch(url, token=""):
+            self.assertEqual(token, "")
+            if url.endswith(f"/versions/{self.PID}.json"):
+                return {"entries": [{"version": v} for v in listed]}
+            for v, entry in entries.items():
+                if url.endswith(f"/entries/{self.PID}-v{v}.json"):
+                    return entry
+            raise urllib.error.HTTPError(url, 404, "not found", {}, io.BytesIO(b""))
+
+        args = argparse.Namespace(registered=self.PID, version=version, expect_repo=expect_repo, expect_commit=expect_commit)
+        out, err = io.StringIO(), io.StringIO()
+        root = pathlib.Path(tempfile.mkdtemp(prefix="registered-test."))
+        self.addCleanup(shutil.rmtree, root, True)
+        with unittest.mock.patch.object(monitor, "fetch_json", fetch), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = monitor.cmd_registered(root, args)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_the_entry_that_names_the_repository_and_commit_matches(self):
+        code, out, _ = self.ask("someone/a-paper", self.SHA.upper())
+        self.assertEqual(code, 0)
+        self.assertIn("MATCH:", out)
+        self.assertNotIn("Follow-up checklist", out)
+
+    def test_another_commit_or_repository_is_a_mismatch(self):
+        for repo, commit, said in (
+            ("someone/a-paper", "b" * 40, "the commit"),
+            ("someone/another", self.SHA, "the repository"),
+        ):
+            code, out, err = self.ask(repo, commit)
+            self.assertEqual(code, 4, (repo, commit))
+            self.assertIn("MISMATCH:", err)
+            self.assertIn(said, err)
+            self.assertNotIn("MATCH:", out)
+
+    def test_an_entry_with_no_commit_is_never_a_match(self):
+        code, _, err = self.ask("someone/a-paper", self.SHA, entries={1: {"source": {}}})
+        self.assertEqual(code, 4)
+        self.assertIn("MISMATCH:", err)
+
+    def test_the_version_asked_for_is_the_one_compared(self):
+        entries = {
+            1: {"source": {"repository": "someone/a-paper", "commit": "b" * 40}},
+            2: {"source": {"repository": "someone/a-paper", "commit": self.SHA}},
+        }
+        self.assertEqual(self.ask("someone/a-paper", self.SHA, 1, entries, (1, 2))[0], 4)
+        self.assertEqual(self.ask("someone/a-paper", self.SHA, 2, entries, (1, 2))[0], 0)
+
+    def test_an_entry_not_yet_public_is_registration_under_way(self):
+        self.assertEqual(self.ask("someone/a-paper", self.SHA, version=2)[0], 3)
+        self.assertEqual(self.ask("someone/a-paper", self.SHA, listed=())[0], 3)
+
+    def test_without_expectations_the_checklist_gives_the_whole_release_command(self):
+        code, out, _ = self.ask()
+        self.assertEqual(code, 0)
+        self.assertIn(f"--palomar-id {self.PID}", out)
+        self.assertNotIn("--entry-version", out)
+        entries = {2: {"source": {"repository": "someone/a-paper", "commit": self.SHA}}}
+        code, out, _ = self.ask(version=2, entries=entries, listed=(1, 2))
+        self.assertIn(f"--palomar-id {self.PID} --entry-version 2", out)
 
 
 if __name__ == "__main__":

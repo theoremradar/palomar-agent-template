@@ -13,6 +13,10 @@ Palomar status page.
 `--save-link` is how the owner hands over the status link: it asks for the link without
 showing it, asks Palomar once whether the link is good (the same GET /api/submission), and
 keeps it in .palomar/token, which Git ignores. The link is never printed.
+
+`--registered <ID>` exits 0 when the public entry is found, 3 while registration is under way
+(the entry is not public yet), and 1 when Palomar cannot be asked. With `--expect-repo` or
+`--expect-commit` it also exits 4 when the entry names another repository or commit.
 """
 from __future__ import annotations
 
@@ -674,10 +678,30 @@ def cmd_registered(root: pathlib.Path, args: argparse.Namespace) -> int:
     print(f"  Repository: {repo}")
     print(f"  Commit:     {commit}")
     print(f"  URL:        {entry_url}")
+
+    # With --expect-repo or --expect-commit this is the check release.sh makes before it tags:
+    # the answer is whether the public entry names them, and nothing more is printed.
+    expect_repo = (args.expect_repo or "").strip()
+    expect_commit = (args.expect_commit or "").strip().lower()
+    if expect_repo or expect_commit:
+        differs = []
+        if expect_repo and repo.casefold() != expect_repo.casefold():
+            differs.append(f"the repository {repo}, not {expect_repo}")
+        if expect_commit and commit.lower() != expect_commit:
+            differs.append(f"the commit {commit}, not {expect_commit}")
+        if differs:
+            print(f"MISMATCH: {pid} v{ver} names " + " and ".join(differs) + ".", file=sys.stderr)
+            return 4
+        print(f"MATCH: {pid} v{ver} names " + " at ".join(x for x in (expect_repo, expect_commit) if x) + ".")
+        return 0
+
+    release = f"./scripts/release.sh {shlex.quote(repo)} {tag} {commit} --palomar-id {pid}"
+    if ver > 1:
+        release += f" --entry-version {ver}"
     print()
     print("Follow-up checklist:")
     print(f"  1. Enable the repo in Zenodo (https://zenodo.org/account/settings/github/) and release:")
-    print(f"     ./scripts/release.sh {shlex.quote(repo)} {tag} {commit}")
+    print(f"     {release}")
     print("  2. After the release, look up which of the next three are left. After a first release all")
     print("     three usually are; after a later one usually none is:")
     print(f"     python3 scripts/after-release.py --palomar-id {pid}")
@@ -711,6 +735,16 @@ def main() -> int:
     parser.add_argument("--repo", default="", help="GitHub owner/repo for --ready CI check (default: origin remote)")
     parser.add_argument("--registered", default="", help="Verify public Palomar ID (no token required)")
     parser.add_argument("--version", type=int, default=1, help="Version number for --registered (default: 1)")
+    parser.add_argument(
+        "--expect-repo",
+        default="",
+        help="With --registered: exit 0 only if the entry names this owner/repo, 4 if it names another",
+    )
+    parser.add_argument(
+        "--expect-commit",
+        default="",
+        help="With --registered: exit 0 only if the entry names this commit, 4 if it names another",
+    )
     parser.add_argument(
         "--save-link",
         action="store_true",

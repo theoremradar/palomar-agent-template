@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.21.0 — 2026-12-15
+
+The release is the one step of the protocol that cannot be undone: it makes a permanent Zenodo record and DOI of the commit it is given. Until now, that this commit is the one Palomar registered rested on Stage 6's instruction to compare it with the public entry first. `scripts/release.sh` checked the metadata at the commit, its CI and the Zenodo webhook, and nothing tied the commit to the registry. A later commit on `main`, or the commit of an earlier version of the entry, passes all three. This has not gone wrong in a project made from the template; the check moves from the instructions into the script.
+
+New:
+- **`release.sh` asks Palomar first** (`--palomar-id <ID>`, required, and `--entry-version N` for a later version of an entry, by default 1). Before anything else it reads the public entry, read-only, and stops, having created nothing, if the entry names another repository or commit (exit 1). Nothing gets past that. Forgetting `--entry-version` on a later version is caught the same way, since version 1 names the earlier commit.
+- **An entry that is not public yet stops it too** (exit 3). Palomar publishes an entry from 20 minutes to several hours after it is registered, and Stage 6 lets the release go ahead before then on the owner's word that commit `A` is the commit they registered. The script now asks for that word explicitly: it prints the commit with its subject line, and `--entry-not-public` goes on without the check and says so. A version number above the entry's latest also reads as not public: the owner's word is then the only check, as it was before.
+- **`palomar-monitor.py --registered` takes `--expect-repo` and `--expect-commit`**, and with them exits 0 on a match and 4 on a mismatch, printing no checklist. The checklist it prints otherwise gives the whole release command, the ID included.
+- **The ID goes on to `after-release.py`.** After a first release the files cannot name the entry yet, so the Zenodo record's line was `NOT CHECKED`. It is now checked for the entry like the others.
+
+Changed:
+- The release command in `AGENTS.md` (Exact SHA release), `docs/PROTOCOL.md` (Stage 6, The entry's address and step 2) and `README.md`.
+- `release.sh` needs network access to `data.palomar-registry.org`. If Palomar cannot be asked, it stops, having created nothing, and is run again later.
+
+Unchanged:
+- CI. The new cases are in `test/after_release_test.py` and `test/palomar_save_link_test.py`, which `ci.yml` already runs.
+- A repository made from an earlier version. `./scripts/update-guidance.sh` brings the guidance and not the scripts. Stage 6 says what to do with a `release.sh` that has no `--palomar-id`: leave it out, and the check by hand is the only one. To have the check, copy `scripts/release.sh` and `scripts/palomar-monitor.py` from the template together: the release script stops with a message if the monitor is the older one.
+
+This changes Stage 6 and the Submission & Release Guardrails in `AGENTS.md`, so `./scripts/update-guidance.sh` stops for the owner (exit 3) before applying it.
+
 ## 0.20.1 — 2026-12-14
 
 From one project made from the template. It passed `./scripts/check-statements.sh` and then failed Comparator with "Const does not match between challenge and target" on a `_proof_8` helper of a restated definition. A proof field of that definition took a hypothesis apart with `let ⟨a, ha⟩ := h` inside `by`. Lean compiles that into a matcher private to the module, so the helper has the same type and another proof term in `Challenge.lean` and in `<Name>/Defs.lean`. The check printed theorems by type only, so it could not see the difference.

@@ -2,39 +2,77 @@
 set -euo pipefail
 
 # Post-Palomar release script:
-# 1. Validates .zenodo.json + CITATION.cff FROM THE TARGET COMMIT (not the working tree).
-# 2. Verifies CI check runs on the target commit are non-empty and all "success".
-# 3. Verifies an active Zenodo webhook exists on GitHub BEFORE creating the tag.
-# 4. Tags the EXACT Palomar-registered commit A (`--target <commit>`), so the
+# 1. Checks that Palomar's public entry names this repository and the target commit
+#    (scripts/palomar-monitor.py --registered), before anything else.
+# 2. Validates .zenodo.json + CITATION.cff FROM THE TARGET COMMIT (not the working tree).
+# 3. Verifies CI check runs on the target commit are non-empty and all "success".
+# 4. Verifies an active Zenodo webhook exists on GitHub BEFORE creating the tag.
+# 5. Tags the EXACT Palomar-registered commit A (`--target <commit>`), so the
 #    Zenodo tarball matches Palomar's registered tree byte-for-byte.
-# 5. Polls Zenodo's public API by exact title from commit A's .zenodo.json.
-# 6. Says what is left, by looking (scripts/after-release.py): the Palomar entry in the record,
+# 6. Polls Zenodo's public API by exact title from commit A's .zenodo.json.
+# 7. Says what is left, by looking (scripts/after-release.py): the Palomar entry in the record,
 #    the links in this repository's files, the work in the owner's ORCID record.
 #
 # Usage:
-#   scripts/release.sh <OWNER/REPO> <vX.Y.Z> <40-hex-registered-commit> [--confirm <vX.Y.Z>]
+#   scripts/release.sh <OWNER/REPO> <vX.Y.Z> <40-hex-registered-commit> --palomar-id <PALOMAR-ID>
+#                      [--entry-version N] [--entry-not-public] [--confirm <vX.Y.Z>]
 #
 # The release is permanent, so the script asks for the tag to be typed before it creates anything,
 # and refuses to run without a terminal. `--confirm`, with the tag repeated, stands for that answer:
 # it is for an agent whose shell is not a terminal, after the owner has said yes to this release.
+#
+# `--palomar-id` names the entry that registered the commit; `--entry-version` its version, for a
+# later version of an entry (default 1). The script stops if the public entry names another
+# repository or commit. Palomar publishes an entry from 20 minutes to several hours after it is
+# registered. Until then the script cannot check it, and stops with exit 3. `--entry-not-public`
+# goes on without the check, and stands for the owner's word that this is the commit they
+# registered. It is never a way past an entry that names another commit.
+#
+# Exit codes: 0 released (the last lines say whether Zenodo's record appeared in time); 3 nothing
+# created, the entry is not public yet; 1 nothing created, a check failed; 2 the command line is wrong.
 
 usage() {
-  echo "Usage: $0 <OWNER/REPO> <vX.Y.Z> <40-hex-registered-commit> [--confirm <vX.Y.Z>]" >&2
+  echo "Usage: $0 <OWNER/REPO> <vX.Y.Z> <40-hex-registered-commit> --palomar-id <PALOMAR-ID> [--entry-version N] [--entry-not-public] [--confirm <vX.Y.Z>]" >&2
   exit 2
 }
+need_value() { [ $# -ge 2 ] && [ -n "$2" ] || { echo "error: $1 needs a value" >&2; usage; }; }
 
-[ $# -eq 3 ] || [ $# -eq 5 ] || usage
+[ $# -ge 3 ] || usage
 repo="$1"
 tag="$2"
 target_sha="$3"
+shift 3
 confirmed=""
-if [ $# -eq 5 ]; then
-  [ "$4" = "--confirm" ] || usage
-  if [ "$5" != "$tag" ]; then
-    echo "error: --confirm must repeat the tag exactly: got '$5', the tag is '$tag'" >&2
-    exit 2
-  fi
-  confirmed="$5"
+palomar_id=""
+entry_version=1
+entry_not_public=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --confirm)
+      need_value "$@"
+      if [ "$2" != "$tag" ]; then
+        echo "error: --confirm must repeat the tag exactly: got '$2', the tag is '$tag'" >&2
+        exit 2
+      fi
+      confirmed="$2"; shift 2 ;;
+    --palomar-id) need_value "$@"; palomar_id="$2"; shift 2 ;;
+    --entry-version) need_value "$@"; entry_version="$2"; shift 2 ;;
+    --entry-not-public) entry_not_public=1; shift ;;
+    *) usage ;;
+  esac
+done
+if [ -z "$palomar_id" ]; then
+  echo "error: --palomar-id is required: the ID of the Palomar entry that registered this commit," >&2
+  echo "  such as PALOMAR-2026-01-31-000001. The script checks the public entry before it creates anything." >&2
+  exit 2
+fi
+if ! [[ "$palomar_id" =~ ^PALOMAR-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}$ ]]; then
+  echo "error: --palomar-id must look like PALOMAR-YYYY-MM-DD-NNNNNN, got $palomar_id" >&2
+  exit 2
+fi
+if ! [[ "$entry_version" =~ ^[1-9][0-9]*$ ]]; then
+  echo "error: --entry-version must be a whole number from 1, got $entry_version" >&2
+  exit 2
 fi
 
 if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -53,6 +91,37 @@ if ! git cat-file -e "${target_sha}^{commit}" 2>/dev/null; then
   echo "error: commit $target_sha not found in local git history (fetch/pull first)" >&2
   exit 1
 fi
+
+echo "==> Checking that Palomar entry $palomar_id v$entry_version names $repo at $target_sha"
+entry_status=0
+python3 "$root/scripts/palomar-monitor.py" --registered "$palomar_id" --version "$entry_version" \
+  --expect-repo "$repo" --expect-commit "$target_sha" || entry_status=$?
+case "$entry_status" in
+  0) echo "PASS: the public entry names this repository and commit." ;;
+  3)
+    if [ "$entry_not_public" -eq 1 ]; then
+      echo "NOT CHECKED: $palomar_id v$entry_version is not public yet. Going on with --entry-not-public,"
+      echo "  on the owner's word that $target_sha is the commit they registered."
+    else
+      echo "Nothing was created: $palomar_id v$entry_version is not public yet, so this script cannot check" >&2
+      echo "that it names $target_sha. Show the owner this commit and ask whether it is the one they registered:" >&2
+      echo "  $(git log -1 --format='%H %s' "$target_sha")" >&2
+      echo "Only on their yes, run the same command again with --entry-not-public." >&2
+      echo "Otherwise wait for the entry to be public and run it again as it is." >&2
+      exit 3
+    fi ;;
+  4)
+    echo "FAIL: the public entry does not name $repo at $target_sha (above). Nothing was created." >&2
+    echo "Release the commit the entry names. For a later version of the entry, give its --entry-version." >&2
+    exit 1 ;;
+  2)
+    echo "FAIL: scripts/palomar-monitor.py did not take the check, and nothing was created. A copy from" >&2
+    echo "before template 0.21.0 has no --expect-commit: copy scripts/palomar-monitor.py from the template." >&2
+    exit 1 ;;
+  *)
+    echo "FAIL: Palomar could not be asked about $palomar_id (above). Nothing was created; try again later." >&2
+    exit 1 ;;
+esac
 
 tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/palomar-release.XXXXXX")
 trap 'rm -rf "$tmpdir"' EXIT
@@ -168,7 +237,7 @@ PY
     # links, and usually nothing is. The check reads public pages only and changes nothing. If it
     # cannot run, the full list is printed, as before 0.19.0.
     left=0
-    python3 "$root/scripts/after-release.py" --tag "$tag" --record-file "$resp_file" || left=$?
+    python3 "$root/scripts/after-release.py" --tag "$tag" --palomar-id "$palomar_id" --record-file "$resp_file" || left=$?
     if [ "$left" -ne 0 ] && [ "$left" -ne 3 ]; then
       echo "What is left could not be looked up. In full (docs/PROTOCOL.md, Stage 6, from step 3):"
       echo "  1. Zenodo record (owner): edit the metadata, no new version, and add the Palomar entry"

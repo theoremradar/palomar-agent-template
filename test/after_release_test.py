@@ -15,6 +15,7 @@ import io
 import json
 import os
 import pathlib
+import re
 import shutil
 import stat
 import subprocess
@@ -577,6 +578,7 @@ class ReleaseScript(unittest.TestCase):
         self.canned = self.bin / "zenodo.json"
         self.canned.write_text(json.dumps(hits(record(orcid=False))), encoding="utf-8")
         self.stand_in("gh", (
+            f'echo "$*" >> "{self.bin / "gh-calls"}"\n'
             'case "$*" in\n'
             '  *check-runs*) echo true ;;\n'
             '  *hooks*) echo \'[{"active": true, "config": {"url": "https://zenodo.org/api/hooks/made-up"}}]\' ;;\n'
@@ -586,26 +588,93 @@ class ReleaseScript(unittest.TestCase):
         ))
         self.stand_in("curl", f'while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then cp "{self.canned}" "$2"; fi; shift; done\n')
         self.stand_in("sleep", "exit 0\n")
+        # Palomar's answer: a stand-in for the monitor, which writes down how it was asked and
+        # exits as $MONITOR_EXIT says (0, the entry names the commit, when it is not set).
+        self.asked = self.bin / "monitor-args"
+        (self.root / "scripts" / "palomar-monitor.py").write_text(
+            "import os, sys\n"
+            f"open({str(self.asked)!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
+            "sys.exit(int(os.environ.get('MONITOR_EXIT', '0')))\n",
+            encoding="utf-8",
+        )
 
     def stand_in(self, name, body):
         path = self.bin / name
         path.write_text("#!/bin/sh\n" + body, encoding="utf-8")
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
-    def release(self):
-        env = {**ENV, "PATH": f"{self.bin}{os.pathsep}{ENV['PATH']}"}
+    def release(self, *extra, monitor_exit=0, palomar_id=PID):
+        env = {**ENV, "PATH": f"{self.bin}{os.pathsep}{ENV['PATH']}", "MONITOR_EXIT": str(monitor_exit)}
+        ident = ["--palomar-id", palomar_id] if palomar_id else []
         done = subprocess.run(
-            ["bash", str(self.root / "scripts" / "release.sh"), "someone/a-paper", "v1.0.0", self.sha, "--confirm", "v1.0.0"],
+            ["bash", str(self.root / "scripts" / "release.sh"), "someone/a-paper", "v1.0.0", self.sha,
+             *ident, *extra, "--confirm", "v1.0.0"],
             capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL,
         )
         return done.returncode, done.stdout + done.stderr
+
+    def gh_calls(self):
+        log = self.bin / "gh-calls"
+        return log.read_text(encoding="utf-8") if log.exists() else ""
+
+    def test_it_asks_palomar_about_the_entry_and_the_commit_first(self):
+        code, out = self.release("--entry-version", "2")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(
+            self.asked.read_text(encoding="utf-8").split(),
+            ["--registered", PID, "--version", "2", "--expect-repo", "someone/a-paper", "--expect-commit", self.sha],
+        )
+        self.assertIn("PASS: the public entry names this repository and commit.", out)
+        self.assertLess(out.index("PASS: the public entry"), out.index("Validating .zenodo.json"))
+
+    def test_an_entry_that_names_another_commit_stops_it_before_anything_is_made(self):
+        for flags in ((), ("--entry-not-public",)):
+            code, out = self.release(*flags, monitor_exit=4)
+            self.assertEqual(code, 1, out)
+            self.assertIn("does not name someone/a-paper", out)
+            self.assertIn("Nothing was created", out)
+            self.assertNotIn("Validating .zenodo.json", out)
+            self.assertNotIn("release create", self.gh_calls())
+
+    def test_an_entry_not_yet_public_stops_it_and_says_what_the_owner_is_asked(self):
+        code, out = self.release(monitor_exit=3)
+        self.assertEqual(code, 3, out)
+        self.assertIn("is not public yet", out)
+        self.assertIn(f"{self.sha} A", out)
+        self.assertIn("--entry-not-public", out)
+        self.assertNotIn("Validating .zenodo.json", out)
+        self.assertNotIn("release create", self.gh_calls())
+
+    def test_on_the_owners_word_it_goes_on_and_says_the_entry_was_not_checked(self):
+        code, out = self.release("--entry-not-public", monitor_exit=3)
+        self.assertEqual(code, 0, out)
+        self.assertIn("NOT CHECKED: " + PID + " v1 is not public yet", out)
+        self.assertIn("release create", self.gh_calls())
+
+    def test_when_palomar_cannot_be_asked_nothing_is_made(self):
+        for status, said in ((1, "Palomar could not be asked"), (2, "copy scripts/palomar-monitor.py")):
+            code, out = self.release("--entry-not-public", monitor_exit=status)
+            self.assertEqual(code, 1, out)
+            self.assertIn(said, out)
+            self.assertNotIn("release create", self.gh_calls())
+
+    def test_the_palomar_id_is_required_and_checked_for_form(self):
+        for ident, said in (("", "--palomar-id is required"), ("PALOMAR-1", "must look like PALOMAR-")):
+            code, out = self.release(palomar_id=ident)
+            self.assertEqual(code, 2, out)
+            self.assertIn(said, out)
+        code, out = self.release("--entry-version", "0")
+        self.assertEqual(code, 2, out)
+        self.assertFalse(self.asked.exists())
 
     def test_it_ends_with_what_is_left_looked_up(self):
         code, out = self.release()
         self.assertEqual(code, 0, out)
         self.assertIn(f"All-versions DOI:    {CONCEPT}", out)
         self.assertIn("After the release of v1.0.0", out)
-        self.assertRegex(out, r"Zenodo record\s+NOT CHECKED\s+the Palomar ID is not known here")
+        # release.sh hands on the Palomar ID it checked, so after a first release, when the files
+        # cannot name the entry yet, the record is still checked for it.
+        self.assertRegex(out, r"Zenodo record\s+TO DO\s+add the related identifier " + re.escape(ENTRY))
         self.assertRegex(out, r"This repository\s+TO DO\s+missing: CITATION\.cff")
         self.assertRegex(out, r"ORCID\s+NOTHING TO DO\s+no ORCID iD is on file")
         self.assertNotIn("could not be looked up", out)

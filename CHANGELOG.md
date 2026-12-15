@@ -3,13 +3,14 @@
 ## 0.22.0 — 2026-12-15
 
 New:
-- **One line on `.swarm/BOARD.md` for each run of the Statement Auditor** (`docs/PROTOCOL.md`, Stage 2, step 4): the date, what it read, the model, the verdict, and why it ran. A run can take several audits, a first one, one after a fix, one after a corrected doc comment, and until now nothing counted them or said why each was needed.
+- **One line on `.swarm/BOARD.md` for each run of the Statement Auditor** (`docs/PROTOCOL.md`, Stage 2, step 4): the date, what it read, the model, the verdict, and why it ran. It covers every run, a failed one included. A run can take several audits: a first one, one after a fix, one after a corrected doc comment. `review.notes` already recorded the verdicts; the board line makes it possible to count the runs and see why each ran.
 
 Changed:
-- `check-audit-pin.py` reports a pin that is not a JSON object as an invalid pin. It stopped with a traceback.
+- `check-audit-pin.py` reports as an invalid pin one that is not a JSON object, cannot be decoded, or whose two digests are not strings. It stopped with a traceback, or, for digests that were not strings, reported a changed file.
+- At Stage 3 the Orchestrator adds the `OPEN` lemmas to `.swarm/BOARD.md` below what is already there, rather than initializing the board.
 
 Unchanged:
-- Any change to `Challenge.lean`, a doc comment included, still takes the whole Statement Audit and a new pin. A shortcut for a change to comments only was built for this release and withdrawn after two rounds of independent review. It rebuilt the pinned file and the current one and compared what Lean elaborated from each. That shows the two rebuilds agree, not that the current file states what the audit read: `Challenge.lean` can run code while Lean elaborates it, inside an ordinary theorem (`run_tac`), or read files (`include_str`), and so can differ between the audited build and both rebuilds. In the reviews' reproductions a one-line comment changed an audited `True` to `False` and the check passed. A future shortcut would need a record of the audited elaboration itself, not a second build of the audited source.
+- Any change to `Challenge.lean`, a doc comment included, still takes the whole Statement Audit and a new pin. A shortcut for a change to comments only was built for this release and withdrawn after two rounds of independent review. It rebuilt the pinned file and the current one in a scratch copy and compared what Lean elaborated from each. In a test project, adding one comment changed the theorem Lean built in the project from `True` to `False`, and the check passed: its two scratch builds agreed with each other, but neither reproduced the project's build. Code inside a theorem can observe where and how it is elaborated through `run_tac`, and `include_str` can read files during elaboration. The reviews found other wrong passes as well. One possible future design would keep a record of what Lean elaborated at the time of the audit.
 
 ## 0.21.0 — 2026-12-15
 

@@ -78,5 +78,19 @@ for bad_pin in '[]' '"text"' 'not json'; do
   case "$err" in *Traceback*) bad "  with no traceback" ;; *) ok "  with no traceback" ;; esac
 done
 
+# So is a pin nested too deeply to decode (a traceback on Python 3.9), one that is
+# not UTF-8, and one whose digests are not strings. The pin is left as it was.
+python3 -I -c 'import sys; open(sys.argv[1], "wb").write(b"[" * 2000 + b"]" * 2000)' "$work/pin.nested"
+printf '\377\376\000' > "$work/pin.notutf8"
+printf '{"challenge_sha256": null, "comparator_sha256": null}' > "$work/pin.nulls"
+for name in nested notutf8 nulls; do
+  cp "$work/pin.$name" "$work/.audit-pin"
+  run --require
+  expect "a $name pin fails" "$code" 1
+  shows "  as an invalid pin" "invalid .audit-pin" "$err"
+  case "$err" in *Traceback*) bad "  with no traceback" ;; *) ok "  with no traceback" ;; esac
+  if cmp -s "$work/pin.$name" "$work/.audit-pin"; then ok "  and is left unchanged"; else bad "  and is left unchanged"; fi
+done
+
 echo
 if [ "$failures" -eq 0 ]; then echo "all passed"; else echo "$failures failed"; exit 1; fi

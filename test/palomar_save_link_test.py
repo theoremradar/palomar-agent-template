@@ -7,7 +7,6 @@ Usage: python3 test/palomar_save_link_test.py
 """
 from __future__ import annotations
 
-import argparse
 import contextlib
 import http.client
 import http.server

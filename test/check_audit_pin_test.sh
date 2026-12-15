@@ -92,5 +92,17 @@ for name in nested notutf8 nulls; do
   if cmp -s "$work/pin.$name" "$work/.audit-pin"; then ok "  and is left unchanged"; else bad "  and is left unchanged"; fi
 done
 
+# Each digest is checked on its own: null in one field, the right digest in the other.
+for field in challenge_sha256 comparator_sha256; do
+  run --record --auditor "Model A" --drafter "Model B"
+  python3 -I -c 'import json,sys; p,f=sys.argv[1:]; d=json.load(open(p)); d[f]=None; open(p,"w").write(json.dumps(d))' "$work/.audit-pin" "$field"
+  cp "$work/.audit-pin" "$work/pin.before"
+  run --require
+  expect "a pin with $field null fails" "$code" 1
+  shows "  as an invalid pin" "invalid .audit-pin" "$err"
+  case "$err" in *Traceback*) bad "  with no traceback" ;; *) ok "  with no traceback" ;; esac
+  if cmp -s "$work/pin.before" "$work/.audit-pin"; then ok "  and is left unchanged"; else bad "  and is left unchanged"; fi
+done
+
 echo
 if [ "$failures" -eq 0 ]; then echo "all passed"; else echo "$failures failed"; exit 1; fi

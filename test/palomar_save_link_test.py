@@ -46,6 +46,10 @@ def unreachable(url, token=""):
     raise urllib.error.URLError("no route to host")
 
 
+def unreachable_url(url):
+    raise urllib.error.URLError("no route to host")
+
+
 class SaveLink(unittest.TestCase):
     def setUp(self):
         self.root = pathlib.Path(tempfile.mkdtemp(prefix="save-link-test."))
@@ -374,6 +378,122 @@ class FromAnotherFolder(unittest.TestCase):
         self.assertIn("A .palomar/token is in the folder above this repository", result.stderr)
         self.assertIn(f"{len(LINK) + 1} bytes", result.stderr)
         self.assertNotIn(TOKEN, result.stdout + result.stderr)
+
+
+
+class RegisteredEntry(unittest.TestCase):
+    """`--registered` with `--expect-repo` and `--expect-commit`: the check `release.sh` makes."""
+
+    PID = "PALOMAR-2026-01-02-000003"
+    SHA = "a" * 40
+
+    def stand_in(self, entries, listed, versions_fail=None):
+        def fetch(url, token=""):
+            self.assertEqual(token, "")
+            if url.endswith(f"/versions/{self.PID}.json"):
+                if versions_fail:
+                    versions_fail(url)
+                return {"entries": [{"version": v} for v in listed]}
+            for v, entry in entries.items():
+                if url.endswith(f"/entries/{self.PID}-v{v}.json"):
+                    if isinstance(entry, Exception):
+                        raise entry
+                    return entry
+            raise urllib.error.HTTPError(url, 404, "not found", {}, io.BytesIO(b""))
+        return fetch
+
+    def ask(self, expect_repo="", expect_commit="", version=1, entries=None, listed=(1,), versions_fail=None, pid=None):
+        """Runs the monitor's main() with these options, as release.sh does, against a stand-in Palomar."""
+        entries = entries if entries is not None else {
+            1: {"title": "A paper", "source": {"repository": "Someone/A-Paper", "commit": self.SHA}},
+        }
+        argv = ["palomar-monitor.py", "--registered", pid or self.PID, "--version", str(version)]
+        if expect_repo:
+            argv += ["--expect-repo", expect_repo]
+        if expect_commit:
+            argv += ["--expect-commit", expect_commit]
+        out, err = io.StringIO(), io.StringIO()
+        with unittest.mock.patch.object(monitor, "fetch_json", self.stand_in(entries, listed, versions_fail)), \
+                unittest.mock.patch.object(sys, "argv", argv), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                code = monitor.main()
+            except SystemExit as exc:
+                code = exc.code
+        return code, out.getvalue(), err.getvalue()
+
+    def test_the_entry_that_names_the_repository_and_commit_matches(self):
+        code, out, _ = self.ask("someone/a-paper", self.SHA.upper())
+        self.assertEqual(code, 0)
+        self.assertIn("MATCH:", out)
+        self.assertNotIn("Follow-up checklist", out)
+
+    def test_another_commit_or_repository_is_a_mismatch(self):
+        for repo, commit, said in (
+            ("someone/a-paper", "b" * 40, "the commit"),
+            ("someone/another", self.SHA, "the repository"),
+        ):
+            code, out, err = self.ask(repo, commit)
+            self.assertEqual(code, 4, (repo, commit))
+            self.assertIn("MISMATCH:", err)
+            self.assertIn(said, err)
+            self.assertNotIn("MATCH:", out)
+
+    def test_an_entry_with_no_commit_is_never_a_match(self):
+        code, _, err = self.ask("someone/a-paper", self.SHA, entries={1: {"source": {}}})
+        self.assertEqual(code, 4)
+        self.assertIn("MISMATCH:", err)
+
+    def test_the_version_asked_for_is_the_one_compared(self):
+        entries = {
+            1: {"source": {"repository": "someone/a-paper", "commit": "b" * 40}},
+            2: {"source": {"repository": "someone/a-paper", "commit": self.SHA}},
+        }
+        self.assertEqual(self.ask("someone/a-paper", self.SHA, 1, entries, (1, 2))[0], 4)
+        self.assertEqual(self.ask("someone/a-paper", self.SHA, 2, entries, (1, 2))[0], 0)
+
+    def test_an_entry_not_yet_public_is_registration_under_way(self):
+        code, out, _ = self.ask("someone/a-paper", self.SHA, version=2)
+        self.assertEqual(code, 3)
+        self.assertIn(f"Public versions of {self.PID} so far: v1. v2 is not public.", out)
+        code, out, _ = self.ask("someone/a-paper", self.SHA, listed=())
+        self.assertEqual(code, 3)
+        self.assertNotIn("Public versions", out)
+
+    def test_an_entry_palomar_answers_404_for_is_registration_under_way(self):
+        def gone(url):
+            raise urllib.error.HTTPError(url, 404, "not found", {}, io.BytesIO(b""))
+        self.assertEqual(self.ask("someone/a-paper", self.SHA, versions_fail=gone)[0], 3)
+        entries = {1: urllib.error.HTTPError("x", 404, "not found", {}, io.BytesIO(b""))}
+        self.assertEqual(self.ask("someone/a-paper", self.SHA, entries=entries)[0], 3)
+
+    def test_when_palomar_cannot_be_asked_it_exits_1(self):
+        def broken(url):
+            raise urllib.error.HTTPError(url, 500, "broken", {}, io.BytesIO(b""))
+        for fail in (unreachable_url, broken):
+            self.assertEqual(self.ask("someone/a-paper", self.SHA, versions_fail=fail)[0], 1)
+        entries = {1: urllib.error.URLError("no route to host")}
+        self.assertEqual(self.ask("someone/a-paper", self.SHA, entries=entries)[0], 1)
+
+    def test_a_malformed_id_or_version_is_refused(self):
+        self.assertEqual(self.ask("someone/a-paper", self.SHA, pid="PALOMAR-1")[0], 2)
+        self.assertEqual(self.ask("someone/a-paper", self.SHA, version=0)[0], 2)
+
+    def test_a_missing_or_null_value_never_matches_and_is_not_shown_as_a_placeholder(self):
+        for source in ({}, {"repository": None, "commit": None}):
+            code, out, err = self.ask("<owner>/<repo>", entries={1: {"source": source}})
+            self.assertEqual(code, 4, source)
+            self.assertIn("the repository (none)", err)
+            self.assertNotIn("None,", err)
+
+    def test_without_expectations_the_checklist_gives_the_whole_release_command(self):
+        code, out, _ = self.ask()
+        self.assertEqual(code, 0)
+        self.assertIn(f"--palomar-id {self.PID}", out)
+        self.assertNotIn("--entry-version", out)
+        entries = {2: {"source": {"repository": "someone/a-paper", "commit": self.SHA}}}
+        code, out, _ = self.ask(version=2, entries=entries, listed=(1, 2))
+        self.assertIn(f"--palomar-id {self.PID} --entry-version 2", out)
 
 
 if __name__ == "__main__":

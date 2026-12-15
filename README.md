@@ -59,7 +59,7 @@ Most people point an agent at this repository and let it follow `AGENTS.md` and 
 9. Submit commit `A` at **https://submit.palomar-registry.org/** via browser sign-in (primary route). Monitor status with `python3 scripts/palomar-monitor.py --review`.
 10. After Palomar registers commit `A`, enable the repo in Zenodo and run:
     ```bash
-    ./scripts/release.sh <owner>/<repo> v1.0.0 <40-char-commit-A>
+    ./scripts/release.sh <owner>/<repo> v1.0.0 <40-char-commit-A> --palomar-id <PALOMAR-ID>
     ```
     The script ends by saying what is left, which `python3 scripts/after-release.py --palomar-id <the ID>` looks up again at any time. After a first release that is: the Palomar entry in the Zenodo record's metadata (no new version); the all-versions DOI in ORCID; and one untagged commit on `main` with the Palomar + Zenodo links in `README.md`, the all-versions DOI in `CITATION.cff` as a top-level `doi:` line, and the Palomar entry in `.zenodo.json` (`--write` adds the last two). After a later release usually nothing is left, as long as the README names no version. Telling the paper's author is optional: `scripts/draft-author-email.py` writes a draft for you to send yourself. The agent then closes the run: it says what now exists and offers a debrief.
 

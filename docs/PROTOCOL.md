@@ -164,6 +164,7 @@ Table last checked 2026-11-30; the Antigravity row was reported from inside that
      python3 scripts/check-audit-pin.py --record --auditor "<auditor model/person>" --drafter "<model/person that wrote the statement>"
      ```
      Both names are required. The script records a same-model audit when they look like the same model, and says so. Record in `review.notes` both verdicts, and each later check of the record as what it is.
+   - **One line on the board for each audit.** Whenever the role runs, here or at Stage 4, write one line on `.swarm/BOARD.md`: the date, what it read (the statements, the record, or both), the model, the verdict, and why it ran (first audit, a fix, a new scope, a corrected doc comment). The lines show how many audits the run took and what made each one necessary.
 
 ---
 

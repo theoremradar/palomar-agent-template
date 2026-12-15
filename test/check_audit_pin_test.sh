@@ -69,5 +69,14 @@ python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d.pop("draf
 run --require
 expect "an older pin without a drafter still passes" "$code" 0
 
+# A pin that is not a JSON object is reported as invalid, with no traceback.
+for bad_pin in '[]' '"text"' 'not json'; do
+  printf '%s' "$bad_pin" > "$work/.audit-pin"
+  run --require
+  expect "a pin of $bad_pin fails" "$code" 1
+  shows "  as an invalid pin" "invalid .audit-pin" "$err"
+  case "$err" in *Traceback*) bad "  with no traceback" ;; *) ok "  with no traceback" ;; esac
+done
+
 echo
 if [ "$failures" -eq 0 ]; then echo "all passed"; else echo "$failures failed"; exit 1; fi

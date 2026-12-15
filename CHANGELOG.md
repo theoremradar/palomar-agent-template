@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.22.0 — 2026-12-15
+
+New:
+- **One line on `.swarm/BOARD.md` for each run of the Statement Auditor** (`docs/PROTOCOL.md`, Stage 2, step 4): the date, what it read, the model, the verdict, and why it ran. A run can take several audits, a first one, one after a fix, one after a corrected doc comment, and until now nothing counted them or said why each was needed.
+
+Changed:
+- `check-audit-pin.py` reports a pin that is not a JSON object as an invalid pin. It stopped with a traceback.
+
+Unchanged:
+- Any change to `Challenge.lean`, a doc comment included, still takes the whole Statement Audit and a new pin. A shortcut for a change to comments only was built for this release and withdrawn after two rounds of independent review. It rebuilt the pinned file and the current one and compared what Lean elaborated from each. That shows the two rebuilds agree, not that the current file states what the audit read: `Challenge.lean` can run code while Lean elaborates it, inside an ordinary theorem (`run_tac`), or read files (`include_str`), and so can differ between the audited build and both rebuilds. In the reviews' reproductions a one-line comment changed an audited `True` to `False` and the check passed. A future shortcut would need a record of the audited elaboration itself, not a second build of the audited source.
+
 ## 0.21.0 — 2026-12-15
 
 The release is the one step of the protocol that cannot be undone: it makes a permanent Zenodo record and DOI of the commit it is given. Until now, that this commit is the one Palomar registered rested on Stage 6's instruction to compare it with the public entry first. `scripts/release.sh` checked the metadata at the commit, its CI and the Zenodo webhook, and nothing tied the commit to the registry. A later commit on `main`, or the commit of an earlier version of the entry, passes all three. This has not gone wrong in a project made from the template; the check moves from the instructions into the script.

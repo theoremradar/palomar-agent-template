@@ -86,7 +86,7 @@ def main() -> int:
         data = json.loads(pin_path.read_text(encoding="utf-8"))
         expected_challenge = data["challenge_sha256"]
         expected_comparator = data["comparator_sha256"]
-    except (OSError, KeyError, json.JSONDecodeError) as exc:
+    except (OSError, KeyError, TypeError, ValueError) as exc:
         print(f"FAIL: invalid .audit-pin (must pin both challenge_sha256 and comparator_sha256): {exc}", file=sys.stderr)
         return 1
 

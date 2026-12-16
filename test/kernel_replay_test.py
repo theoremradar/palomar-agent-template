@@ -171,6 +171,35 @@ class Decisions(unittest.TestCase):
                 with self.subTest(name=name, count=count), self.assertRaises(kernel.VerificationError):
                     kernel.classify(name, 0, "", f"{name}: accepted {count} declarations (--verified)")
 
+    def test_con_ron_nat_hoisting(self):
+        verdict = "con-ron: accepted 3466 declarations (--verified)\n"
+        note = ("con-ron: 2 declarations hoisted ahead of the pinned Nat operations "
+                "they ground: Nat.mul._f, Nat.mul\n")
+        self.assertIsNone(kernel.classify("con-ron", 0, verdict, note))
+        single = note.replace("2 declarations", "1 declarations").replace("Nat.mul._f, ", "")
+        self.assertIsNone(kernel.classify("con-ron", 0, verdict, single))
+        for code, stdout, stderr in [
+            (0, "", note),
+            (0, verdict + "unexpected\n", note),
+            (0, verdict, note + "unexpected\n"),
+            (0, verdict, note.replace("Nat.mul._f", "Nat.mul._f: invalid")),
+            (0, verdict + note, ""),
+            (0, verdict, note * 2),
+            (0, verdict, note + verdict),
+            (0, verdict, note + "con-ron: invalid: x\n"),
+            (0, verdict, note.replace("Nat.mul._f", "unexpected")),
+            (0, verdict, note.replace("2 declarations", "3 declarations")),
+            (0, verdict.replace("3466", "0"), note),
+            (1, verdict, note),
+            (2, "", note + "con-ron: declined: unsupported\n"),
+            (137, verdict, note),
+        ]:
+            with self.subTest(code=code, stdout=stdout, stderr=stderr), self.assertRaises(kernel.VerificationError):
+                kernel.classify("con-ron", code, stdout, stderr)
+        with self.assertRaises(kernel.VerificationError):
+            kernel.classify("con-leche", 0, verdict.replace("con-ron", "con-leche"),
+                            note.replace("con-ron", "con-leche"))
+
     def test_nanoda_rejection(self):
         self.simulate({"nanoda_bin": (101, "type mismatch")}, ["con-ron", "nanoda_bin"], True)
 

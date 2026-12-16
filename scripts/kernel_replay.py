@@ -34,6 +34,13 @@ INDEX_REPORT = (
 )
 INDEX_CAPACITY = re.compile(rf"{INDEX_REPORT}(?:\n+{INDEX_REPORT})*")
 ALLOCATION = re.compile(r"memory allocation of [0-9]+ bytes failed")
+# Lean 4.37 pins con-ron 45af676e. std_io.rs::hoisted writes a counted
+# scheduling note to stderr. Accept only a single note naming Nat declarations.
+NAT_DECL = r"Nat(?:\.[A-Za-z_][A-Za-z_0-9']*)+"
+HOISTED = re.compile(
+    r"con-ron: ([1-9][0-9]*) declarations hoisted ahead of the pinned Nat operations "
+    rf"they ground: ({NAT_DECL}(?:, {NAT_DECL})*)\n?"
+)
 
 
 def classify(name, code, stdout, stderr):
@@ -53,6 +60,11 @@ def classify(name, code, stdout, stderr):
 
     if code == 1:
         raise VerificationError(f"{name} rejected the export")
+    if name == "con-ron" and code == 0:
+        note = HOISTED.fullmatch(stderr)
+        if note and note[1] == str(note[2].count(", ") + 1) and len(stdout.splitlines()) == 1:
+            # The normal verified verdict is still required on stdout.
+            stderr = ""
     # Declaration names can appear in diagnostics. Never choose between
     # conflicting verdicts or promote a nonzero exit to acceptance.
     lines = [s[len(name) + 2:] for s in (stdout + "\n" + stderr).splitlines()

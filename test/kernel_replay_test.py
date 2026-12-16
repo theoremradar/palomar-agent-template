@@ -52,10 +52,12 @@ class Decisions(unittest.TestCase):
             name = Path(argv[0]).name
             self.calls.append(name)
             if name == "nanoda_bin":
+                self.assertEqual(kwargs["env"]["RUST_BACKTRACE"], "0")
                 cfg = json.loads(Path(argv[1]).read_text())
                 self.assertEqual(cfg["export_file_path"], str(self.export))
                 self.assertTrue(cfg["unpermitted_axiom_hard_error"])
             else:
+                self.assertIsNone(kwargs.get("env"))
                 self.assertEqual(argv[1:], ["--jobs=2", "--verified", str(self.export)])
             result = outcomes.get(name, (0, f"{name}: accepted 66 declarations (--verified)"))
             if result == "timeout":
@@ -93,15 +95,38 @@ class Decisions(unittest.TestCase):
                        "con-leche": "timeout"}, ["con-ron", "con-leche"], True)
 
     def test_nanoda_capacity(self):
-        log = self.simulate({"nanoda_bin": (101, "index 123 exceeds 31-bit capacity")},
-                            ["con-ron", "nanoda_bin"])
+        with patch.dict(os.environ, RUST_BACKTRACE="full"):
+            log = self.simulate({"nanoda_bin": (101, "index 123 exceeds 31-bit capacity")},
+                                ["con-ron", "nanoda_bin"])
+            self.assertEqual(os.environ["RUST_BACKTRACE"], "full")
         self.assertIn("WARN: NanoDa", log)
+
+    def test_nanoda_worker_reports_must_all_be_capacity_panics(self):
+        first = ("thread 'thread_0' (123) panicked at src/util.rs:45:6:\n"
+                 "index 2147483648 exceeds 31-bit capacity\n")
+        second = first.replace("thread_0", "thread_1").replace("src/", "nanoda_lib/src/")
+        for separator in ("", "\n"):
+            self.assertEqual(kernel.classify("nanoda_bin", 101, "", first + separator + second),
+                             "size limit")
+        for other in ("type mismatch", second.replace("util.rs", "tc.rs"),
+                      "stack backtrace:\n   0: rust_begin_unwind", "memory allocation of 12 bytes failed"):
+            with self.subTest(other=other), self.assertRaises(kernel.VerificationError):
+                kernel.classify("nanoda_bin", 101, "", first + other)
+
+    def test_nanoda_resource_diagnostics_require_matching_exit(self):
+        allocation = "memory allocation of 4096 bytes failed\n"
+        self.assertIn("allocation", kernel.classify("nanoda_bin", -6, "", allocation * 2))
+        for code, text in ((101, allocation), (-6, "index 123 exceeds 31-bit capacity"),
+                           (-6, "type mismatch\nfatal runtime error: stack overflow"), (-6, "")):
+            with self.subTest(code=code, text=text), self.assertRaises(kernel.VerificationError):
+                kernel.classify("nanoda_bin", code, "", text)
 
     def test_nanoda_panic_and_quoted_capacity(self):
         message = "index 2147483648 exceeds 31-bit capacity"
         panic = ("\nthread 'thread_0' (123) panicked at src/util.rs:45:6:\n" + message +
                  "\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n")
         self.assertEqual(kernel.classify("nanoda_bin", 101, "", panic), "size limit")
+        self.assertEqual(kernel.classify("nanoda_bin", 101, "", panic * 2), "size limit")
         for code in (101, -6):
             for text in (f"type mismatch in «{message}»", f"rejected\n{message}\n",
                          message + " in theorem", "type mismatch\nmemory allocation of 12 bytes failed"):

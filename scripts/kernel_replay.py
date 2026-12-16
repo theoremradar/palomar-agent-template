@@ -24,14 +24,16 @@ class VerificationError(Exception):
 TOOLS = ("con-ron", "con-leche", "nanoda_bin")
 AXIOMS = {"propext", "Quot.sound", "Classical.choice"}
 STACK = re.compile(r"^(?:thread '[^'\n]*' has overflowed its stack|fatal runtime error: stack overflow)$", re.M)
-# Match the whole diagnostic. A rejected declaration can quote a capacity
-# message, even across lines. Rust may wrap the message in a panic report.
-CAPACITY = re.compile(
-    r"(?:thread '[^'\n]*'(?: \([0-9]+\))? panicked at src/util\.rs:[0-9]+:[0-9]+:\n)?"
+# Several workers can panic. Require every report in stderr to match so
+# a quoted capacity message or a concurrent rejection cannot be hidden.
+INDEX_REPORT = (
+    r"(?:thread '[^'\n]*'(?: \([0-9]+\))? panicked at "
+    r"(?:[A-Za-z0-9_.-]+/)*src/util\.rs:[0-9]+:[0-9]+:\n)?"
     r"index [0-9]+ exceeds 31-bit capacity"
     r"(?:\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace)?"
-    r"|memory allocation of [0-9]+ bytes failed"
 )
+INDEX_CAPACITY = re.compile(rf"{INDEX_REPORT}(?:\n+{INDEX_REPORT})*")
+ALLOCATION = re.compile(r"memory allocation of [0-9]+ bytes failed")
 
 
 def classify(name, code, stdout, stderr):
@@ -41,11 +43,12 @@ def classify(name, code, stdout, stderr):
             return None
         if code == 2 and re.search(r"^Declined: ", stderr, re.M):
             return "unsupported input"
-        capacity = CAPACITY.fullmatch(stderr.strip())
-        if code == 101 and capacity:
+        if code == 101 and INDEX_CAPACITY.fullmatch(stderr.strip()):
             return "size limit"
-        if code == -6 and (STACK.search(stderr) or capacity):
-            return "stack or allocation limit"
+        if code == -6:
+            lines = [line for line in stderr.splitlines() if line.strip()]
+            if lines and all(STACK.fullmatch(line) or ALLOCATION.fullmatch(line) for line in lines):
+                return "stack or allocation limit"
         raise VerificationError(f"NanoDa rejection or unexpected failure (exit {code})")
 
     if code == 1:
@@ -72,9 +75,12 @@ def classify(name, code, stdout, stderr):
 def attempt(binary, args, timeout):
     start = time.monotonic()
     print(f"==> {binary.name} (limit {timeout}s)", flush=True)
+    # Keep Rust backtrace frames out of NanoDa diagnostics. Never discard
+    # arbitrary trailing text when deciding whether a panic is advisory.
+    env = dict(os.environ, RUST_BACKTRACE="0") if binary.name == "nanoda_bin" else None
     try:
         proc = subprocess.run([str(binary), *args], capture_output=True, timeout=timeout,
-                              text=True, errors="replace")
+                              text=True, errors="replace", env=env)
     except subprocess.TimeoutExpired:
         reason = "time limit"
     else:

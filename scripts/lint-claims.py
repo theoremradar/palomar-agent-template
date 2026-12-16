@@ -5,7 +5,7 @@ Run-specific claims such as 'all three kernels accepted', 'con-ron completed', o
 'Checked by Lean's kernel, NanoDa and con-ron' have caused Palomar withdrawals when
 later CI/registry runs differed (e.g. con-ron timeout).
 Use run-independent wording (e.g. 'can be verified locally with NanoDa', 'Palomar
-requires NanoDa to accept a submission') or link the exact GitHub Actions run URL in
+runs independent checks') or link the exact GitHub Actions run URL in
 the same paragraph (allowed in docs/comments only; never in formalization.yaml,
 .zenodo.json, or CITATION.cff). For rare benign prose in docs/comments, append
 `lint-claims: ignore` to the paragraph.
@@ -33,8 +33,8 @@ FIXED_TARGETS = [
 SKIP_DIRS = {".git", ".lake", ".arxiv", ".palomar", ".swarm", "scripts"}
 
 KERNEL = (
-    r"(?:\bcon-ron\b|\bnanoda\b|"
-    r"\b(?:all\s+)?(?:three|3)\s+kernels\b|"
+    r"(?:\bcon-(?:ron|leche)\b|\bnanoda\b|"
+    r"\b(?:all\s+)?(?:three|four|3|4)\s+kernels\b|"
     r"\b(?:all|both|every|external)\s+kernels?\b)"
 )
 RESULT_VERB = (
@@ -48,7 +48,7 @@ BENIGN_POLICY_RE = re.compile(
     r"\b(?:can\s+be\s+(?:verified|checked)|"
     r"is\s+(?:checked|verified)\s+by\s+ci|"
     r"every\s+(?:push|commit|pr)\s+is\s+(?:checked|verified)|"
-    r"(?:only\s+)?when\s+(?:nanoda|con-ron|all|both|every|external)|"
+    r"(?:only\s+)?when\s+(?:nanoda|con-ron|con-leche|all|both|every|external)|"
     r"checked\s+against\s+lean\s+and\s+external\s+kernels|"
     r"never\s+(?:claim|write|state|assert))\b",
     re.IGNORECASE,

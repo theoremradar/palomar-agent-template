@@ -36,6 +36,10 @@ jobs:
         if: hashFiles('PalomarTemplate.lean') != ''
         run: ./test/update_guidance_test.sh
 
+      - name: Test kernel decisions and publication claims
+        if: hashFiles('PalomarTemplate.lean') != ''
+        run: python3 -IB test/kernel_replay_test.py
+
       - name: Test the completion check script (template repo only)
         if: hashFiles('PalomarTemplate.lean') != ''
         run: ./test/check_lemma_test.sh
@@ -149,8 +153,8 @@ jobs:
           raise SystemExit(failed)
           PY
 
-  build-and-nanoda:
-    name: Build Lean, check statements, and verify with NanoDa (required)
+  build-and-verify:
+    name: Build Lean, check statements and require independent verification
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -188,8 +192,8 @@ jobs:
           sudo apt-get install -y -qq bubblewrap >/dev/null
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
-      - name: Run lake comparator with Lean kernel + NanoDa
-        run: ./scripts/run-comparator.sh nanoda --skip-cache
+      - name: Run sandboxed Comparator with independent replay
+        run: ./scripts/run-comparator.sh --skip-cache
 
       - name: Smoke-test scripts/init.sh in place (template repo only)
         if: hashFiles('PalomarTemplate.lean') != ''
@@ -200,41 +204,4 @@ jobs:
           lake build
           ./scripts/check-lemma.sh Solution
           ./scripts/check-statements.sh
-          ./scripts/run-comparator.sh nanoda --skip-cache
-
-  con-ron:
-    name: Advisory con-ron kernel check (time-boxed)
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-
-      - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee
-        with:
-          build: false
-          use-github-cache: false
-
-      - name: Fetch Mathlib cache and build before con-ron timeout
-        run: |
-          lake exe cache get
-          lake build
-
-      - name: Install bubblewrap for lake comparator sandbox
-        run: |
-          sudo apt-get update -qq >/dev/null
-          sudo apt-get install -y -qq bubblewrap >/dev/null
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-
-      - name: Run time-boxed con-ron comparator (timeout warns; rejection fails)
-        run: |
-          set +e
-          timeout --kill-after=60s 1200s ./scripts/run-comparator.sh con-ron --skip-cache
-          rc=$?
-          set -e
-          if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
-            echo "::warning::con-ron timed out after 20 minutes (advisory only; required NanoDa job enforces external kernel verification)."
-            exit 0
-          fi
-          exit "$rc"
+          ./scripts/run-comparator.sh --skip-cache

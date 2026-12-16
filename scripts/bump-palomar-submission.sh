@@ -22,13 +22,15 @@ if [ "${1:-}" = "--check" ]; then
 import pathlib, re, sys
 
 text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
-uses = re.findall(r"uses:\s*PalomarRegistry/PalomarSubmission/\.github/workflows/[a-zA-Z0-9._-]+@([0-9a-f]{40})", text)
-pipes = re.findall(r"pipeline_commit:\s*([0-9a-f]{40})", text)
-
-if not uses or not pipes:
-    print("FAIL: could not find pinned PalomarSubmission uses/pipeline_commit SHAs", file=sys.stderr)
-    raise SystemExit(1)
-if len(uses) != len(pipes) or len(set(uses + pipes)) != 1:
+refs = re.findall(
+    r"^[ \t]*uses:[ \t]*PalomarRegistry/PalomarSubmission/\.github/workflows/([a-zA-Z0-9._-]+)@([0-9a-f]{40})[ \t]*$",
+    text, re.M,
+)
+pipes = re.findall(r"^[ \t]*pipeline_commit:[ \t]*([0-9a-f]{40})[ \t]*$", text, re.M)
+if sorted(name for name, _ in refs) != ["render-challenge.yml", "submission.yml"] or len(pipes) != 2:
+    sys.exit("FAIL: expected one mechanical and one render workflow with two full pipeline_commit pins")
+uses = [sha for _, sha in refs]
+if len(set(uses + pipes)) != 1:
     print(f"FAIL: PalomarSubmission SHA mismatch! uses={uses}, pipeline_commit={pipes}", file=sys.stderr)
     print("Run scripts/bump-palomar-submission.sh <40-hex-sha> to update all pins together.", file=sys.stderr)
     raise SystemExit(1)

@@ -2,6 +2,7 @@
 import importlib.util
 import io
 import json
+import os
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 import subprocess
@@ -28,7 +29,11 @@ class Decisions(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.bin = Path(tmp.name)
+        # Run in an isolated project regardless of the caller's cwd.
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(tmp.name)
+        self.bin = Path.cwd() / "bin"
+        self.bin.mkdir()
         for name in kernel.TOOLS:
             path = self.bin / name
             path.touch()
@@ -36,6 +41,11 @@ class Decisions(unittest.TestCase):
         self.export = self.bin / "export file"
         self.export.write_bytes(b"fixture")
         self.calls = []
+
+    def configure(self, **overrides):
+        cfg = json.loads((ROOT / "comparator.json").read_text())
+        cfg.update(overrides)
+        Path("comparator.json").write_text(json.dumps(cfg))
 
     def simulate(self, outcomes, expected, fail=False):
         def run(argv, **kwargs):
@@ -87,12 +97,62 @@ class Decisions(unittest.TestCase):
                             ["con-ron", "nanoda_bin"])
         self.assertIn("WARN: NanoDa", log)
 
+    def test_nanoda_panic_and_quoted_capacity(self):
+        message = "index 2147483648 exceeds 31-bit capacity"
+        panic = ("\nthread 'thread_0' (123) panicked at src/util.rs:45:6:\n" + message +
+                 "\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n")
+        self.assertEqual(kernel.classify("nanoda_bin", 101, "", panic), "size limit")
+        for code in (101, -6):
+            for text in (f"type mismatch in «{message}»", f"rejected\n{message}\n",
+                         message + " in theorem", "type mismatch\nmemory allocation of 12 bytes failed"):
+                with self.subTest(code=code, text=text), self.assertRaises(kernel.VerificationError):
+                    kernel.classify("nanoda_bin", code, "", text)
+
+    def test_nanoda_decline_requires_matching_diagnostic(self):
+        log = self.simulate({"nanoda_bin": (2, "Declined: unsupported input")}, ["con-ron", "nanoda_bin"])
+        self.assertIn("WARN: NanoDa", log)
+        with self.assertRaises(kernel.VerificationError):
+            kernel.classify("nanoda_bin", 2, "", "type mismatch")
+
+    def test_stack_and_allocation_limits(self):
+        stack = "thread 'main' has overflowed its stack\nfatal runtime error: stack overflow"
+        allocation = "memory allocation of 4096 bytes failed"
+        for name in kernel.TOOLS:
+            with self.subTest(name=name):
+                self.assertIn("stack", kernel.classify(name, -6, "", stack))
+                with self.assertRaises(kernel.VerificationError):
+                    kernel.classify(name, -6, "", "unexpected abort")
+                if name == "nanoda_bin":
+                    self.assertIn("allocation", kernel.classify(name, -6, "", allocation))
+                else:
+                    with self.assertRaises(kernel.VerificationError):
+                        kernel.classify(name, -6, "", allocation)
+
+    def test_not_implemented_hands_over(self):
+        self.simulate({"con-ron": (2, "con-ron: not implemented yet: feature")}, list(kernel.TOOLS))
+
+    def test_diagnostic_is_quoted_on_one_line(self):
+        text = "invalid\n::warning::bad\r\n##[error]bad\x1b"
+        log = self.simulate({"con-ron": (1, text)}, ["con-ron"], True)
+        self.assertEqual(len(log.splitlines()), 2)
+        self.assertIn(r"invalid\n", log)
+        self.assertIn(r"\x1b", log)
+        self.assertNotIn("::warning::", log)
+        self.assertNotIn("##[error]", log)
+
+    def test_no_empty_verdict(self):
+        for name in ("con-ron", "con-leche"):
+            for count in ("0", "00"):
+                with self.subTest(name=name, count=count), self.assertRaises(kernel.VerificationError):
+                    kernel.classify(name, 0, "", f"{name}: accepted {count} declarations (--verified)")
+
     def test_nanoda_rejection(self):
         self.simulate({"nanoda_bin": (101, "type mismatch")}, ["con-ron", "nanoda_bin"], True)
 
     def test_ambiguous_and_unexpected(self):
         accepted = "con-ron: accepted 6 declarations (--verified)"
         for code, text in [(0, ""), (0, accepted + "\ncon-ron: invalid: x"),
+                           (0, accepted + " t=..s"),
                            (0, accepted.replace("verified", "trusted")),
                            (137, ""), (124, ""), (2, "bad"), (3, "internal error")]:
             with self.subTest(code=code, text=text), self.assertRaises(kernel.VerificationError):
@@ -114,6 +174,35 @@ class Decisions(unittest.TestCase):
         (self.bin / "con-leche").unlink()
         self.simulate({}, [], True)
 
+    def test_missing_local_exporter_stops_before_build(self):
+        self.configure()
+        with patch.object(sys, "argv", ["test", "local"]), \
+                patch.object(subprocess, "check_output", return_value=str(self.bin.parent)), \
+                patch.object(subprocess, "run") as run:
+            with self.assertRaisesRegex(kernel.VerificationError, "missing executable .*leanexport"):
+                kernel.main()
+            run.assert_not_called()
+
+    def test_invalid_configuration_stops_before_tool_lookup(self):
+        for field, value in (("external_kernels", {}), ("permitted_axioms", ["sorryAx"]),
+                             ("permitted_axioms", [[]]), ("permitted_axioms", "propext")):
+            self.configure(**{field: value})
+            with self.subTest(field=field, value=value), patch.object(sys, "argv", ["test", "comparator"]), \
+                    patch.object(subprocess, "check_output") as lookup:
+                with self.assertRaisesRegex(kernel.VerificationError, field):
+                    kernel.main()
+                lookup.assert_not_called()
+
+    def test_nonpositive_timeouts(self):
+        for name in ("con-ron", "con-leche", "nanoda"):
+            for value in ("0", "-1"):
+                argv = ["test", "local", f"--{name}-timeout", value]
+                with self.subTest(argv=argv), patch.object(sys, "argv", argv), redirect_stderr(io.StringIO()) as err:
+                    with self.assertRaises(SystemExit) as exit_error:
+                        kernel.main()
+                    self.assertEqual(exit_error.exception.code, 2)
+                    self.assertIn("expected a positive number of seconds", err.getvalue())
+
     def test_missing_sandbox(self):
         (self.bin / "dirname").symlink_to("/usr/bin/dirname")
         result = subprocess.run(["/bin/bash", str(ROOT / "scripts/run-comparator.sh")],
@@ -122,6 +211,8 @@ class Decisions(unittest.TestCase):
         self.assertIn("missing bwrap", result.stderr)
 
     def test_comparator_failure_propagates(self):
+        self.configure()
+
         def fail(argv, **kwargs):
             self.assertEqual(argv[:3], ["lake", "comparator", "--config"])
             cfg = json.loads(Path(argv[3]).read_text())

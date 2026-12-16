@@ -69,7 +69,7 @@ One debrief from an agent that has done the work finds problems that no review o
 
 ## Verification
 
-For trusted development on macOS or Linux, `scripts/kernels-local.sh` builds Solution and replays one export of the named declarations. The limits in seconds are configurable with `--con-ron-timeout` (120), `--con-leche-timeout` (300) and `--nanoda-timeout` (300).
+For trusted development on macOS or Linux, `scripts/kernels-local.sh` builds Solution and replays one export of the named declarations. Always run `./scripts/check-lemma.sh Solution` for the separate axiom check. Local replay can finish even when NanoDa gives no verdict. The limits in seconds are configurable with `--con-ron-timeout` (120), `--con-leche-timeout` (300) and `--nanoda-timeout` (300).
 
 On Linux, `scripts/run-comparator.sh` runs sandboxed Lake Comparator. Its checker callback uses the same Solution export for each attempt, with limits of 600, 1200 and 300 seconds respectively. Comparator also runs Lean's kernel and checks statement agreement and axioms. Always check the final exit status.
 

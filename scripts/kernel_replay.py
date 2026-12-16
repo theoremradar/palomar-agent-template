@@ -24,7 +24,14 @@ class VerificationError(Exception):
 TOOLS = ("con-ron", "con-leche", "nanoda_bin")
 AXIOMS = {"propext", "Quot.sound", "Classical.choice"}
 STACK = re.compile(r"^(?:thread '[^'\n]*' has overflowed its stack|fatal runtime error: stack overflow)$", re.M)
-CAPACITY = re.compile(r"\bindex [0-9]+ exceeds 31-bit capacity|^memory allocation of [0-9]+ bytes failed", re.M)
+# Match the whole diagnostic. A rejected declaration can quote a capacity
+# message, even across lines. Rust may wrap the message in a panic report.
+CAPACITY = re.compile(
+    r"(?:thread '[^'\n]*'(?: \([0-9]+\))? panicked at src/util\.rs:[0-9]+:[0-9]+:\n)?"
+    r"index [0-9]+ exceeds 31-bit capacity"
+    r"(?:\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace)?"
+    r"|memory allocation of [0-9]+ bytes failed"
+)
 
 
 def classify(name, code, stdout, stderr):
@@ -34,9 +41,10 @@ def classify(name, code, stdout, stderr):
             return None
         if code == 2 and re.search(r"^Declined: ", stderr, re.M):
             return "unsupported input"
-        if code == 101 and CAPACITY.search(stderr):
+        capacity = CAPACITY.fullmatch(stderr.strip())
+        if code == 101 and capacity:
             return "size limit"
-        if code == -6 and (STACK.search(stderr) or CAPACITY.search(stderr)):
+        if code == -6 and (STACK.search(stderr) or capacity):
             return "stack or allocation limit"
         raise VerificationError(f"NanoDa rejection or unexpected failure (exit {code})")
 
@@ -48,7 +56,9 @@ def classify(name, code, stdout, stderr):
              if s.startswith(name + ": ") and not s.startswith(name + ": stats: ")]
     if len(lines) == 1:
         line = lines[0]
-        if code == 0 and re.fullmatch(r"accepted [0-9]+ declarations \(--verified\)(?: t=[0-9.]+s)?", line):
+        if code == 0 and re.fullmatch(
+            r"accepted [1-9][0-9]* declarations \(--verified\)(?: t=[0-9]+(?:\.[0-9]+)?s)?", line
+        ):
             return None
         if code == 2 and line.startswith(("declined: ", "not implemented yet: ")):
             return "declined"
@@ -72,14 +82,15 @@ def attempt(binary, args, timeout):
             reason = classify(binary.name, proc.returncode, proc.stdout, proc.stderr)
         except VerificationError as error:
             # Quote untrusted diagnostics, including any workflow command text.
-            print("diagnostic:", ascii((proc.stdout + "\n" + proc.stderr)[-2000:]), file=sys.stderr)
+            diagnostic = ascii((proc.stdout + "\n" + proc.stderr)[-2000:])
+            print("diagnostic:", diagnostic.replace("::", r"\x3a\x3a").replace("#", r"\x23"), file=sys.stderr)
             raise VerificationError(f"{error} after {time.monotonic() - start:.2f}s") from error
     print(f"{binary.name}: {reason or 'accepted'} ({time.monotonic() - start:.2f}s)", flush=True)
     return reason
 
 
-def require_tools(bindir):
-    for name in TOOLS:
+def require_tools(bindir, tools=TOOLS):
+    for name in tools:
         binary = bindir / name
         if not binary.is_file() or not os.access(binary, os.X_OK):
             raise VerificationError(f"missing executable {binary} (check the pinned Lean toolchain)")
@@ -136,10 +147,10 @@ def main():
     if not isinstance(config, dict) or "external_kernels" in config:
         raise VerificationError("expected an object without external_kernels")
     axioms = config["permitted_axioms"]
-    if not isinstance(axioms, list) or not set(axioms) <= AXIOMS:
+    if not isinstance(axioms, list) or not all(isinstance(a, str) and a in AXIOMS for a in axioms):
         raise VerificationError("invalid permitted_axioms")
     bindir = Path(subprocess.check_output(["lean", "--print-prefix"], text=True).strip()) / "bin"
-    require_tools(bindir)
+    require_tools(bindir, (*TOOLS, "leanexport") if options.mode == "local" else TOOLS)
     with tempfile.TemporaryDirectory() as tmp:
         if options.mode == "comparator":
             # Lake 4.37 passes the solution path to a non-NanoDa callback and

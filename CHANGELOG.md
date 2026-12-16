@@ -4,6 +4,7 @@
 
 - Pin mechanical and render preflight to PalomarSubmission `371b10270cd842146ac1d535cfa756092da526ff`. Lean and Mathlib stay at 4.37.0.
 - Require independent replay in local checks and sandboxed CI. Use con-leche if con-ron cannot decide. Distinguish NanoDa capacity warnings from rejections. Replace the two checker jobs with `build-and-verify`. Run `scripts/run-comparator.sh [--skip-cache]` without a kernel selector.
+- When migrating `ci.yml`, check branch protection and rulesets. If they require the old NanoDa or advisory con-ron job, replace those requirements with `Build Lean, check statements and require independent verification` once the new check has run.
 - Update feasibility and submission guidance, claim linting and upstream drift reporting. Existing projects receive guidance only. Check the actual pipeline revision and review any workflow or script migration separately. Earlier preflights establish results only for the verifier they used.
 
 ## 0.23.0 — 2026-12-16

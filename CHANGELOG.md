@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.23.0 — 2026-12-16
+
+- New projects use Lean and Mathlib v4.37.0. Running `scripts/update-guidance.sh` in an existing project leaves its toolchain and dependency pins unchanged.
+- The statement comparison tests now cover Lean 4.37’s rule for definition holes. A definition listed in `definition_names` must have a `sorry` body in `Challenge.lean`. The tests also check that an ordinary definition with different bodies still fails comparison.
+
 ## 0.22.0 — 2026-12-15
 
 New:

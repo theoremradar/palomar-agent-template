@@ -188,18 +188,28 @@ expect "a proof that differs past where printing stops exits 1" "$code" 1
 shows "the helper is listed, with its proof term" "  theorem dbl._proof_1: proof term"
 shows "the printed forms are said to be the same" "the printed forms are the same"
 
-# What Comparator compares by type only: a definition named as a hole.
-hole_used() { sed -i.bak 's/f := fun i => 2 \* e.f i/f := fun i => 2 * e.f (i + hole - hole)/' "$1" && rm -f "$1.bak"; }
+# A declared hole must be sorried in Challenge. Use the same index in the
+# function and its proof so neither relies on reducing the hole's body.
+hole_used() {
+  sed -i.bak 's/e\.f i/e.f (i + hole - hole)/g; s/e\.h i/e.h (i + hole - hole)/g' "$1" && rm -f "$1.bak"
+}
 project "@[expose]" "$obtain" "@[expose]" "$obtain" '@[expose] def hole : Nat := 0' '@[expose] def hole : Nat := 7'
 hole_used "$p/Challenge.lean"
 hole_used "$p/P/Defs.lean"
+run
+expect "different bodies for an ordinary definition exit 1" "$code" 1
+shows "it is listed, with its value" "  def hole: value"
+
 sed -i.bak 's/"definition_names": \[\]/"definition_names": ["hole"]/' "$p/comparator.json" && rm -f "$p/comparator.json.bak"
 run
-expect "a definition hole with another body in the Solution exits 0" "$code" 0
-sed -i.bak 's/"definition_names": \["hole"\]/"definition_names": []/' "$p/comparator.json" && rm -f "$p/comparator.json.bak"
+expect "a concrete Challenge definition listed as a hole exits 1" "$code" 1
+shows "Comparator names the unsorried hole" "Challenge definition is not sorried: 'hole'"
+
+sed -i.bak 's/def hole : Nat := 0/def hole : Nat := sorry/' "$p/Challenge.lean" && rm -f "$p/Challenge.lean.bak"
 run
-expect "the same definition, not named as a hole, exits 1" "$code" 1
-shows "it is listed, with its value" "  def hole: value"
+expect "a sorried Challenge definition filled in the Solution exits 0" "$code" 0
+shows "the filled hole passes comparison" "PASS: the"
+sed -i.bak 's/"definition_names": \["hole"\]/"definition_names": []/' "$p/comparator.json" && rm -f "$p/comparator.json.bak"
 
 # A theorem that comparator.json names and the Solution does not declare.
 project "@[expose]" "$obtain" "@[expose]" "$obtain"

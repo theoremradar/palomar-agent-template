@@ -41,13 +41,12 @@ How the checker is written can change the time by orders of magnitude. Measure o
 - Use `decide +kernel` for large checks. Never `native_decide` or `bv_decide`: both rest on an axiom the template forbids.
 - If a first version takes minutes where seconds were expected, change the encoding before changing anything else.
 
-## 5. Memory
-
-Lean's kernel and the external kernel behave differently, and either can be the one that binds. NanoDa's memory often binds first, because splitting theorems does not bound it.
+## 5. Memory and independent replay
 
 - **Lean:** memory grows with the number of checks inside one theorem. Split a large check across several theorems, and chain heavy modules so Lake builds them one at a time.
-- **NanoDa:** it replays the whole export in one process and its memory grows across theorems, so splitting does not help. Reduce the total work: a symmetry reduction with its soundness proof, a smaller certificate, a lemma shared by many cases.
-- Measure both, on as much of the proof as exists, and say what share of the whole that is (`docs/PROTOCOL.md`, Stage 2).
+- **Independent replay:** measure the combined export. Use con-ron with two workers. Pass `--verified --jobs=2`. If it cannot decide, allow time for con-leche from the same release on the same bytes. Rejection is final. Two inconclusive attempts leave the proof unverified.
+- **NanoDa:** memory can grow across theorems. A recognised capacity failure is advisory. A rejection blocks verification. Reduce total work with a proved symmetry reduction, a smaller certificate or a lemma shared by many cases.
+- Measure elapsed time and peak memory for each attempt and say what fraction of the proof was tested. A short development timeout can trigger a fallback that does not occur on a hosted runner. Confirm feasibility against the pinned preflight and the repository's CI budget (`docs/PROTOCOL.md`, Stage 2).
 
 ## 6. Generators
 

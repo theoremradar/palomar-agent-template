@@ -60,11 +60,26 @@ jobs:
             drift=1
           fi
 
-          # Advisory only: PalomarSubmission moves almost daily, so pin age warns without failing the job.
-          latest_sub=$(git ls-remote https://github.com/PalomarRegistry/PalomarSubmission.git refs/heads/main | awk '{print $1}')
-          echo "Latest PalomarSubmission main SHA: $latest_sub"
-          if ! grep -q "$latest_sub" .github/workflows/palomar-preflight.yml; then
-            echo "::warning::palomar-preflight.yml pin is behind PalomarSubmission main ($latest_sub). Run scripts/bump-palomar-submission.sh $latest_sub"
+          # Compare trees without checking out or executing upstream code.
+          ./scripts/bump-palomar-submission.sh --check
+          pinned=$(awk '$1 == "pipeline_commit:" {print $2; exit}' .github/workflows/palomar-preflight.yml)
+          verifier="$RUNNER_TEMP/palomar-submission.git"
+          # Remote comparison is advisory. Local pin consistency and the
+          # vendored file checks above remain mandatory.
+          if ! git clone --bare --depth 1 --branch main https://github.com/PalomarRegistry/PalomarSubmission.git "$verifier" ||
+             ! latest=$(git -C "$verifier" rev-parse HEAD); then
+            echo "::warning::Could not determine the latest PalomarSubmission commit. Drift is unknown."
+          elif [ "$pinned" != "$latest" ]; then
+            echo "PalomarSubmission: $pinned -> $latest"
+            if ! git -C "$verifier" fetch --depth 1 origin "$pinned" ||
+               ! changed=$(git -C "$verifier" diff --name-only "$pinned" "$latest"); then
+              echo "::warning::Could not compare PalomarSubmission $pinned with $latest. Review the changes manually."
+            elif grep -Eq '^(scripts/|[.]github/workflows/|[^/]+[.]json$)' <<< "$changed"; then
+              echo "::warning::Review upstream verifier, profile or workflow changes before updating the pin."
+            else
+              echo "::warning::PalomarSubmission has advanced. Review the difference before updating."
+            fi
+            echo "https://github.com/PalomarRegistry/PalomarSubmission/compare/$pinned...$latest"
           fi
 
           exit "$drift"

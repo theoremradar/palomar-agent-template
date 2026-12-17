@@ -76,11 +76,11 @@ jobs:
     name: Palomar mechanical preflight (submission.yml)
     needs: prepare-preflight
     # Keep `uses:` SHA and `pipeline_commit:` identical via scripts/bump-palomar-submission.sh
-    uses: PalomarRegistry/PalomarSubmission/.github/workflows/submission.yml@351a8fde2398f75215fc3e4ada37061d0ef4f151
+    uses: PalomarRegistry/PalomarSubmission/.github/workflows/submission.yml@371b10270cd842146ac1d535cfa756092da526ff
     with:
       repository: ${{ github.repository }}
       commit: ${{ inputs.commit }}
-      pipeline_commit: 351a8fde2398f75215fc3e4ada37061d0ef4f151
+      pipeline_commit: 371b10270cd842146ac1d535cfa756092da526ff
       request_id: ${{ inputs.request_id }}
       mode: full
       execution_profile: palomar-standard-v1
@@ -90,11 +90,11 @@ jobs:
     name: Palomar Challenge render preflight (render-challenge.yml)
     needs: prepare-preflight
     # Keep `uses:` SHA and `pipeline_commit:` identical via scripts/bump-palomar-submission.sh
-    uses: PalomarRegistry/PalomarSubmission/.github/workflows/render-challenge.yml@351a8fde2398f75215fc3e4ada37061d0ef4f151
+    uses: PalomarRegistry/PalomarSubmission/.github/workflows/render-challenge.yml@371b10270cd842146ac1d535cfa756092da526ff
     with:
       repository: ${{ github.repository }}
       commit: ${{ inputs.commit }}
-      pipeline_commit: 351a8fde2398f75215fc3e4ada37061d0ef4f151
+      pipeline_commit: 371b10270cd842146ac1d535cfa756092da526ff
       challenge_sha256: ${{ needs.prepare-preflight.outputs.challenge_sha256 }}
       request_id: ${{ needs.prepare-preflight.outputs.render_request_id }}
       execution_profile: palomar-standard-v1

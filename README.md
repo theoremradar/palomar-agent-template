@@ -67,6 +67,16 @@ Most people point an agent at this repository and let it follow `AGENTS.md` and 
 
 One debrief from an agent that has done the work finds problems that no review of the text does. When a run ends, finished or stopped early, the agent offers one, and asks you three questions of your own first; the questions are in `docs/PROTOCOL.md` (When the Run Ends). It sends nothing: the text is yours to pass on. If you maintain or use this template, send what it says to the template's maintainers.
 
+## Verification
+
+For trusted development on macOS or Linux, `scripts/kernels-local.sh` builds Solution and replays one export of the named declarations. Always run `./scripts/check-lemma.sh Solution` for the separate axiom check. Local replay can finish even when NanoDa gives no verdict. The limits in seconds are configurable with `--con-ron-timeout` (120), `--con-leche-timeout` (300) and `--nanoda-timeout` (300).
+
+On Linux, `scripts/run-comparator.sh` runs sandboxed Lake Comparator. Its checker callback uses the same Solution export for each attempt, with limits of 600, 1200 and 300 seconds respectively. Comparator also runs Lean's kernel and checks statement agreement and axioms. Always check the final exit status.
+
+Both paths use the pinned toolchain's con-ron and fall back to con-leche only for a recognised non-verdict. An independent verdict is required. A rejection blocks verification. NanoDa runs afterward, with warnings for known resource limits or a recognised decline. Ambiguous results and unexpected failures stop the check.
+
+These development limits and diagnostics differ from [Palomar's protected replay](https://github.com/PalomarRegistry/PalomarSubmission/blob/371b10270cd842146ac1d535cfa756092da526ff/README.md#L287-L331). The full mechanical preflight and Challenge render must both succeed on the exact commit. Check the workflow revision separately in older repositories.
+
 ## Keeping the guidance current
 
 The rules in `AGENTS.md` and `docs/PROTOCOL.md` improve after a repository is created. `./scripts/update-guidance.sh` refreshes them from the template's latest version tag. It changes guidance files only, never scripts or workflows, so a repository's scripts stay as they were when it was created, and it says which of the template's scripts are missing there or differ; commits them on their own, and stops for your approval when an update changes the invariants, how updates are run, the submission and release rules, or the statement auditor's instructions, or when it would overwrite guidance you edited or bring back guidance you deleted. `.template-version` records which version a repository has, and `CHANGELOG.md` says what changed.
